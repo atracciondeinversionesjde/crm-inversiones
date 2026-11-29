@@ -39,3 +39,7 @@ yarn-error.log*
 # typescript
 *.tsbuildinfo
 next-env.d.ts
+
+# Datos institucionales: NUNCA subir al repositorio
+/data-privada/
+.env*.local

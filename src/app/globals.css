@@ -1,26 +1,95 @@
 @import "tailwindcss";
 
 :root {
-  --background: #ffffff;
-  --foreground: #171717;
+  color-scheme: light;
+  --bg: #f6f5f3;
+  --surface: #ffffff;
+  --surface-2: #f1efec;
+  --border: #e2dfda;
+  --text: #1c1b1a;
+  --text-2: #5f5b56;
+  --text-3: #8a857f;
+  --accent: #8a1c3c;        /* guinda */
+  --accent-hover: #6f1530;
+  --accent-soft: #f6e8ec;
+  --accent-text: #ffffff;
+  --gold: #a57f3f;
+  --good: #0f7a2a;
+  --good-soft: #e5f3e8;
+  --warn: #9a6400;
+  --warn-soft: #fbf0d9;
+  --bad: #b42323;
+  --bad-soft: #fbe7e7;
+  --info: #1b64be;
+  --info-soft: #e5effb;
+  /* rampa ordinal azul para etapas (paso 250 → 650) */
+  --seq-1: #84b9f3; --seq-2: #6aabf1; --seq-3: #519ced; --seq-4: #338ced;
+  --seq-5: #257de0; --seq-6: #2370cd; --seq-7: #1b64be; --seq-8: #0f4a96;
 }
-
-@theme inline {
-  --color-background: var(--background);
-  --color-foreground: var(--foreground);
-  --font-sans: var(--font-geist-sans);
-  --font-mono: var(--font-geist-mono);
-}
-
 @media (prefers-color-scheme: dark) {
-  :root {
-    --background: #0a0a0a;
-    --foreground: #ededed;
+  :root:not([data-theme="light"]) {
+    color-scheme: dark;
+    --bg: #141312;
+    --surface: #1d1c1b;
+    --surface-2: #262423;
+    --border: #353230;
+    --text: #efedea;
+    --text-2: #b3aea8;
+    --text-3: #87827c;
+    --accent: #d4688a;
+    --accent-hover: #e07f9e;
+    --accent-soft: #3a1d27;
+    --accent-text: #1d1c1b;
+    --gold: #cfa964;
+    --good: #4cc56a; --good-soft: #17301d;
+    --warn: #e8b14a; --warn-soft: #34290f;
+    --bad: #f07373;  --bad-soft: #3a1b1b;
+    --info: #6aabf1; --info-soft: #182a40;
+    --seq-1: #1757ac; --seq-2: #1b64be; --seq-3: #2370cd; --seq-4: #257de0;
+    --seq-5: #338ced; --seq-6: #519ced; --seq-7: #6aabf1; --seq-8: #9dc8f7;
   }
 }
 
-body {
-  background: var(--background);
-  color: var(--foreground);
-  font-family: Arial, Helvetica, sans-serif;
+@theme inline {
+  --color-bg: var(--bg);
+  --color-surface: var(--surface);
+  --color-surface-2: var(--surface-2);
+  --color-line: var(--border);
+  --color-ink: var(--text);
+  --color-ink-2: var(--text-2);
+  --color-ink-3: var(--text-3);
+  --color-accent: var(--accent);
+  --color-accent-hover: var(--accent-hover);
+  --color-accent-soft: var(--accent-soft);
+  --color-accent-text: var(--accent-text);
+  --color-gold: var(--gold);
+  --color-good: var(--good);
+  --color-good-soft: var(--good-soft);
+  --color-warn: var(--warn);
+  --color-warn-soft: var(--warn-soft);
+  --color-bad: var(--bad);
+  --color-bad-soft: var(--bad-soft);
+  --color-info: var(--info);
+  --color-info-soft: var(--info-soft);
+  --font-sans: ui-sans-serif, system-ui, -apple-system, "Segoe UI", Roboto, "Helvetica Neue", Arial, sans-serif;
 }
+
+html, body { background: var(--bg); color: var(--text); }
+body { font-family: var(--font-sans); font-size: 14px; line-height: 1.45; }
+
+.card { background: var(--surface); border: 1px solid var(--border); border-radius: 10px; }
+.btn { display: inline-flex; align-items: center; gap: .4rem; border-radius: 8px; padding: .45rem .8rem; font-weight: 600; font-size: 13px; border: 1px solid var(--border); background: var(--surface); color: var(--text); cursor: pointer; white-space: nowrap; }
+.btn:hover { background: var(--surface-2); }
+.btn:disabled { opacity: .55; cursor: not-allowed; }
+.btn-primary { background: var(--accent); border-color: var(--accent); color: var(--accent-text); }
+.btn-primary:hover { background: var(--accent-hover); }
+.btn-sm { padding: .25rem .55rem; font-size: 12px; }
+.input, .select, .textarea { width: 100%; border: 1px solid var(--border); background: var(--surface); color: var(--text); border-radius: 8px; padding: .45rem .6rem; font-size: 13px; }
+.input:focus, .select:focus, .textarea:focus { outline: 2px solid var(--accent); outline-offset: -1px; }
+.label { display: block; font-size: 12px; font-weight: 600; color: var(--text-2); margin-bottom: .25rem; }
+.chip { display: inline-flex; align-items: center; gap: .25rem; border-radius: 999px; padding: .08rem .5rem; font-size: 11.5px; font-weight: 600; background: var(--surface-2); color: var(--text-2); white-space: nowrap; }
+.tabla { width: 100%; border-collapse: collapse; }
+.tabla th { text-align: left; font-size: 11.5px; text-transform: uppercase; letter-spacing: .03em; color: var(--text-3); font-weight: 600; padding: .5rem .6rem; border-bottom: 1px solid var(--border); position: sticky; top: 0; background: var(--surface); }
+.tabla td { padding: .55rem .6rem; border-bottom: 1px solid var(--border); vertical-align: top; }
+.tabla tr:hover td { background: var(--surface-2); }
+.num { font-variant-numeric: tabular-nums; }

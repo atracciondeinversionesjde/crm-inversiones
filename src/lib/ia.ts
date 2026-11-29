@@ -1,0 +1,240 @@
+import "server-only";
+import Anthropic from "@anthropic-ai/sdk";
+import { betaZodOutputFormat } from "@anthropic-ai/sdk/helpers/beta/zod";
+import { z } from "zod";
+import { ETAPAS, TIPOS_ECO } from "./tipos";
+
+export const MODELO = process.env.CLAUDE_MODEL || "claude-opus-5-5";
+
+let cliente: Anthropic | null = null;
+function claude() {
+  if (!process.env.ANTHROPIC_API_KEY) throw new ErrorIA("Falta configurar ANTHROPIC_API_KEY en el servidor.");
+  cliente ??= new Anthropic();
+  return cliente;
+}
+
+export class ErrorIA extends Error {}
+
+type Effort = "low" | "medium" | "high" | "xhigh" | "max";
+
+/** Llama a Claude y devuelve un objeto validado contra el esquema. */
+export async function estructurado<S extends z.ZodType>(opts: {
+  esquema: S;
+  sistema: string;
+  contenido: Anthropic.Beta.BetaContentBlockParam[];
+  effort?: Effort;
+}): Promise<z.infer<S>> {
+  try {
+    const r = await claude().beta.messages.parse({
+      model: MODELO,
+      max_tokens: 16000,
+      betas: ["server-side-fallback-2026-07-01"],
+      fallbacks: "default",
+      output_config: { effort: opts.effort ?? "medium", format: betaZodOutputFormat(opts.esquema) },
+      system: [{ type: "text", text: opts.sistema, cache_control: { type: "ephemeral" } }],
+      messages: [{ role: "user", content: opts.contenido }],
+    });
+    if (r.stop_reason === "refusal") throw new ErrorIA("El modelo no pudo procesar esta solicitud. Intenta reformularla.");
+    if (r.stop_reason === "max_tokens") throw new ErrorIA("La respuesta fue demasiado larga. Intenta con menos contenido.");
+    if (!r.parsed_output) throw new ErrorIA("La respuesta del modelo no tuvo el formato esperado. Intenta de nuevo.");
+    return r.parsed_output as z.infer<S>;
+  } catch (e) {
+    if (e instanceof ErrorIA) throw e;
+    if (e instanceof Anthropic.AuthenticationError) throw new ErrorIA("La llave de la API de Claude no es válida.");
+    if (e instanceof Anthropic.RateLimitError) throw new ErrorIA("Se alcanzó el límite de uso de la API. Intenta en un minuto.");
+    if (e instanceof Anthropic.BadRequestError) throw new ErrorIA(`Solicitud rechazada por la API: ${e.message}`);
+    if (e instanceof Anthropic.APIError) throw new ErrorIA(`Error de la API de Claude (${e.status}). Intenta de nuevo.`);
+    throw e;
+  }
+}
+
+// ======================================================================
+// Contexto institucional compartido
+// ======================================================================
+const ETAPAS_TXT = ETAPAS.map((e) => `- ${e.id} (${e.nombre}): ${e.criterio}`).join("\n");
+
+export const CONTEXTO = `Trabajas para la Dirección de Atracción de Inversiones de la Jefatura de Unidad de Diplomacia Económica (JDE) de la Secretaría de Relaciones Exteriores (SRE) de México.
+
+Cómo funciona el proceso:
+- Las Representaciones de México en el Exterior (RMEs: embajadas "Embamex", consulados "Consulmex" y oficinas) reportan intereses de inversión de empresas extranjeras mediante "notices" (correos institucionales numerados).
+- La referencia de un notice de una RME empieza con un prefijo de 3 a 4 letras según su origen (MBI = Consulmex Mumbai, VNM = Embamex Vietnam, ISR = Embamex Israel, CE-JAP = Embamex Japón, GBR/GRB = Reino Unido, LAN = Los Ángeles, etc.), seguido de un número.
+- Los notices que envía la JDE empiezan con "ECO/NNNN/AAAA" (Económico).
+- Cada notice cita sus antecedentes en una línea "Ref.:" con el formato "NUMERO (DD.MM.AAAA); NUMERO (DD.MM.AAAA)". Esa cadena es la forma más confiable de ligar un notice con un interés previo.
+- Cada interés se identifica por el número del notice con el que inició ("notice inicial").
+- La JDE canaliza los intereses a: DGCP (Dirección General de Coordinación Política, enlace con estados), AMSDE (Asociación Mexicana de Secretarías de Desarrollo Económico), SEDECOs estatales, JUCI (Jefatura de Unidad de Coordinación Intersectorial, enlace con dependencias federales), dependencias federales (SE, SENER, SEMARNAT, SHCP, SICT, Salud, Pemex, etc.), cámaras y asociaciones (AMPIP, AMIA, AMID, CANIETI, CMIC, CANACINTRA, FEMIA, etc.) y la Agenda del Canciller.
+- El seguimiento también ocurre por WhatsApp con los agregados económicos de las RMEs, por llamadas y videollamadas.
+- Las RMEs deben registrar los intereses en el PIPE (Plan Integral de Promoción Económica), también llamado PDE.
+
+Etapas del proceso de inversión:
+${ETAPAS_TXT}
+Estatus independientes de la etapa: activo, dormido (sin novedades por largo tiempo, se conserva), descartado (cerrado sin éxito, con motivo).`;
+
+// ======================================================================
+// 1) Extracción de capturas (texto, PDF, imágenes de WhatsApp, correos)
+// ======================================================================
+export const EsquemaExtraccion = z.object({
+  tipo_documento: z.enum(["notice_rme", "notice_eco", "whatsapp", "correo", "nota", "otro"]),
+  resumen_general: z.string().describe("Una o dos frases sobre qué es este material."),
+  notices: z
+    .array(
+      z.object({
+        numero: z.string().describe("Número del notice (p. ej. MBI00844, ECO/2970/2026). Para WhatsApp: 'Mensaje WA DD-MM-AAAA'. Para llamadas: 'Llamada DD-MM-AAAA'."),
+        fecha: z.string().nullable().describe("AAAA-MM-DD"),
+        canal: z.enum(["oficio", "correo", "whatsapp", "llamada", "videollamada", "reunion", "nota"]),
+        direccion: z.enum(["entrante", "saliente", "interno"]).describe("saliente si lo envía la JDE / Diplomacia Económica (ieg@sre.gob.mx); entrante si lo recibe."),
+        remitente: z.string().nullable().describe("Nombre corto: 'Consulmex Mumbai', 'Embamex Vietnam', 'JDE', 'SE', 'AMSDE'…"),
+        destinatarios: z.string().nullable().describe("Nombres cortos separados por coma, sin correos."),
+        asunto: z.string().nullable(),
+        resumen: z.string().describe("Resumen de 2 a 5 frases en el estilo de la bitácora de la JDE: en tercera persona y en pasado, con los datos concretos (montos, fechas, estados, nombres de contraparte, solicitudes)."),
+        refs: z.array(z.string()).describe("Números citados en la línea 'Ref.:' o mencionados como antecedentes, sin la fecha."),
+        empresas: z.array(z.string()).describe("Empresas o inversionistas de los que trata este notice."),
+      }),
+    )
+    .describe("Cada comunicación distinta del material. Un hilo de correo o una conversación de WhatsApp de varios días puede contener varias."),
+  interes: z.object({
+    nombre: z.string().nullable().describe("Nombre del inversionista principal."),
+    pais: z.string().nullable(),
+    sector: z.string().nullable().describe("Uno o más del catálogo, separados por coma."),
+    tipo_inversionista: z.string().nullable(),
+    tipos_inversion: z.array(z.string()),
+    monto_usd: z.number().nullable().describe("Monto estimado en dólares (convierte si viene en otra moneda e indícalo en notas)."),
+    empleos: z.number().nullable(),
+    estados_destino: z.array(z.string()).describe("Entidades federativas de México de interés."),
+    descripcion_corta: z.string().nullable().describe("Una o dos frases: qué empresa es y qué quiere hacer en México."),
+    necesidades: z.string().nullable().describe("Requerimientos o solicitudes concretas de la empresa."),
+    plan_mexico: z.boolean().nullable().describe("true si el proyecto está en sectores estratégicos del Plan México."),
+    rme: z.string().nullable().describe("RME que reporta, con el nombre corto (p. ej. 'Consulmex Mumbai')."),
+    proxima_fecha: z.string().nullable().describe("AAAA-MM-DD de la próxima visita, reunión o plazo relevante, si se menciona."),
+    proxima_fecha_motivo: z.string().nullable(),
+  }),
+  coincidencia: z.object({
+    ref_inicial: z.string().nullable().describe("Si el material pertenece a un interés existente del catálogo, su referencia inicial EXACTA del catálogo; si no, null."),
+    confianza: z.enum(["alta", "media", "baja"]),
+    razon: z.string(),
+  }),
+  intereses_adicionales: z.array(z.string()).describe("Otras empresas del mismo material que deberían registrarse como intereses separados."),
+  etapa_sugerida: z.enum(["recibido", "deteccion", "diagnostico", "vinculacion", "facilitacion", "decision", "concretado", "postinversion"]).nullable(),
+  estatus_sugerido: z.enum(["activo", "dormido", "descartado"]).nullable(),
+  justificacion_etapa: z.string().nullable(),
+  tareas_sugeridas: z.array(z.object({ titulo: z.string(), detalle: z.string().nullable() })).describe("Acciones concretas que la JDE debería hacer a partir de este material."),
+  gestiones: z
+    .array(z.object({ actor: z.string(), descripcion: z.string(), estatus: z.enum(["enviada", "respondida", "atendida"]) }))
+    .describe("Solicitudes hechas a actores distintos de la RME (DGCP, AMSDE, SE, SEDECO X, cámaras…) que aparecen en el material, y si ya fueron respondidas."),
+  notas: z.string().nullable().describe("Dudas, ambigüedades o datos que conviene verificar."),
+});
+export type Extraccion = z.infer<typeof EsquemaExtraccion>;
+
+export function sistemaExtraccion(catalogo: string, hoy: string) {
+  return `${CONTEXTO}
+
+Tu tarea: leer material que un integrante del equipo capturó (correo pegado, PDF de un notice con anexos, capturas de pantalla de WhatsApp, notas) y extraer la información estructurada para el CRM.
+
+Reglas:
+- Todo en español de México, con la redacción sobria de la Cancillería.
+- No inventes datos. Si algo no aparece, usa null o una lista vacía. Si infieres algo (p. ej. el año de un mensaje de WhatsApp), dilo en "notas".
+- Las fechas van en formato AAAA-MM-DD. Hoy es ${hoy}; en capturas de WhatsApp sin año, asume el año más reciente que no quede en el futuro.
+- En WhatsApp, identifica quién habla: el equipo de la JDE es la parte que escribe a la RME o al agregado.
+- Para decidir si pertenece a un interés existente, usa primero las referencias (números de notice) y después el nombre de la empresa. Usa la referencia inicial EXACTA como aparece en el catálogo. Si no hay coincidencia clara, devuelve null.
+- La etapa sugerida debe reflejar el estado del interés DESPUÉS de este material, según las definiciones de etapas.
+
+Catálogo de intereses existentes (referencia inicial | inversionista | RME | país | números de notice conocidos):
+${catalogo}`;
+}
+
+// ======================================================================
+// 2) Borradores de notices ECO
+// ======================================================================
+export const EsquemaBorrador = z.object({
+  asunto: z.string().describe("Solo la parte descriptiva del asunto, sin 'ECO/NNNN/AAAA.-'. Ej.: 'Seguimiento al interés de inversión de la empresa Molemab'."),
+  cuerpo: z.string().describe("El texto completo del notice, desde 'Ciudad de México, a …' hasta 'Jefatura de Unidad de Diplomacia Económica' (y anexos si aplica)."),
+  para_revisar: z.array(z.string()).describe("Puntos que la persona debe verificar o completar antes de enviar (datos inciertos, nombres de contacto, anexos)."),
+});
+export type Borrador = z.infer<typeof EsquemaBorrador>;
+
+export function sistemaBorrador(ejemplos: { numero: string | null; asunto: string | null; texto: string }[]) {
+  const ej = ejemplos
+    .map((e, k) => `<ejemplo ${k + 1}>\nAsunto: ${e.numero ?? "ECO/NNNN/AAAA"}.- ${e.asunto ?? ""}\n\n${e.texto}\n</ejemplo ${k + 1}>`)
+    .join("\n\n");
+  return `${CONTEXTO}
+
+Tu tarea: redactar el primer borrador de un notice ECO de la JDE para dar seguimiento a un interés de inversión, con el lenguaje, la estructura y el tipo de acciones de los notices reales del equipo.
+
+Estructura obligatoria del cuerpo:
+1. "Ciudad de México, a [fecha en letras]" (usa la fecha que se te indique).
+2. Línea "Ref.:" EXACTAMENTE como se te proporciona (no la modifiques ni agregues números).
+3. Párrafo de apertura según el tipo: "Se agradece el oportuno informe remitido por esa Embajada/ese Consulado…", "Se hace referencia a la comunicación…", "Se hace de su conocimiento que…", "En atención a su comunicación de referencia…".
+4. Desarrollo con los datos concretos del interés ("De acuerdo con la información proporcionada…"): empresa, a qué se dedica, qué quiere hacer, monto, estados, necesidades.
+5. La solicitud o acción, con fórmulas como "En atención a lo anterior, se solicita atentamente…", "se pone a consideración de esa Secretaría valorar…", "se agradecerá a ese Consulado informar…".
+6. Cierre: "Esta Jefatura de Unidad se mantiene atenta para brindar cualquier apoyo adicional que se requiera." y "Sin otro particular, reciba un cordial saludo." (en valoraciones a la Agenda del Canciller: "Sin otro particular, aprovecho la ocasión para enviarle un cordial saludo.").
+7. "Atentamente," y "Jefatura de Unidad de Diplomacia Económica".
+8. Si hay anexos, "Anexos [n]:" con la lista.
+
+Reglas de estilo:
+- Trato institucional: "esa Embajada", "ese Consulado", "esa Representación", "esa Secretaría", "esa Dirección General"; la JDE se refiere a sí misma como "esta Jefatura de Unidad".
+- Tono sobrio, preciso y cordial. Oraciones completas, sin viñetas salvo para listas de contactos, documentos o delegaciones.
+- Usa solo datos que aparezcan en el contexto. Si falta un dato necesario (un nombre, una fecha, un contacto), déjalo entre corchetes, p. ej. [nombre del contacto], y anótalo en "para_revisar".
+- Cuando el destinatario es una RME, suele pedirse mantener informada a la JDE, dar seguimiento puntual o registrar en el PIPE cuando aplica; cuando es una dependencia o cámara, se presenta brevemente a la empresa y su proyecto y se pide valorar una reunión, transmitir el interés o difundirlo.
+- No incluyas el bloque de iniciales (p. ej. FHG/ADS/JOEA): lo agrega el sistema.
+- Montos: "25 millones de dólares", "1,500 millones de pesos".
+
+Ejemplos reales del tipo solicitado (imita su estructura y registro, no copies sus datos):
+
+${ej}`;
+}
+
+export function tipoEcoNombre(id: string) {
+  return TIPOS_ECO.find((t) => t.id === id)?.nombre ?? id;
+}
+
+// ======================================================================
+// 3) Análisis de un interés
+// ======================================================================
+export const EsquemaAnalisis = z.object({
+  situacion: z.string().describe("Dos a cuatro frases: dónde está el interés hoy y qué está pendiente."),
+  etapa_sugerida: z.enum(["recibido", "deteccion", "diagnostico", "vinculacion", "facilitacion", "decision", "concretado", "postinversion"]),
+  estatus_sugerido: z.enum(["activo", "dormido", "descartado"]),
+  justificacion: z.string().describe("Por qué esa etapa y estatus, citando la evidencia (número de notice y fecha)."),
+  turno: z.enum(["jde", "rme", "dependencia", "empresa"]).describe("Quién debe mover la siguiente pieza."),
+  siguientes_pasos: z
+    .array(
+      z.object({
+        accion: z.string(),
+        quien: z.string().describe("JDE, la RME, la DGCP, la SE…"),
+        tipo_eco: z.enum(["agradecimiento", "seguimiento_activo", "informe_rme", "envio_contactos", "canalizacion_sedeco", "solicitud_juci", "reunion_dependencia", "difusion_camaras", "agenda_canciller", "whatsapp", "ninguno"]),
+        urgencia: z.enum(["alta", "media", "baja"]),
+      }),
+    )
+    .describe("De uno a cuatro pasos concretos, el primero el más importante."),
+  datos_faltantes: z.array(z.string()).describe("Información clave que falta (monto, estados, plazos, contacto…)."),
+  riesgos: z.array(z.string()),
+  mensaje_whatsapp: z.string().nullable().describe("Si conviene tocar base informalmente, un mensaje breve y cordial para el agregado económico de la RME."),
+});
+export type Analisis = z.infer<typeof EsquemaAnalisis>;
+
+export function sistemaAnalisis(hoy: string) {
+  return `${CONTEXTO}
+
+Tu tarea: revisar el expediente completo de un interés de inversión (datos, notices, gestiones y tareas) y recomendar con criterio de un director de atracción de inversiones cuál es su etapa real, si sigue activo y qué hacer a continuación para que avance. Hoy es ${hoy}.
+
+Criterios:
+- Sé concreto y accionable; cita números de notice y fechas.
+- Si lleva más de 120 días sin novedades y ya se preguntó a la RME sin respuesta, considera "dormido"; si hay evidencia de que no prosperará, "descartado".
+- Si la última comunicación es de la RME o de una dependencia y no se ha respondido, el primer paso es responder.
+- Prefiere las acciones que el equipo realmente usa: agradecer y pedir mantener informada a la JDE, preguntar si sigue vigente (compartiendo el formulario AMPIP si se busca ubicación), canalizar a SEDECOs vía DGCP/AMSDE, pedir a la JUCI gestiones federales, solicitar reuniones a dependencias, difundir en cámaras, pedir registro en el PIPE, tocar base por WhatsApp con el agregado.`;
+}
+
+// ======================================================================
+// 4) Resumen semanal
+// ======================================================================
+export const EsquemaBriefing = z.object({
+  resumen: z.string().describe("Tres a cinco frases con el panorama de la semana."),
+  prioridades: z
+    .array(z.object({ interes: z.string(), por_que: z.string(), accion: z.string() }))
+    .describe("Las 5 a 8 acciones más importantes de la semana, en orden."),
+  alertas: z.array(z.string()).describe("Riesgos: intereses grandes que se enfrían, gestiones atoradas, fechas próximas."),
+});
+export type Briefing = z.infer<typeof EsquemaBriefing>;
+
+export const SISTEMA_BRIEFING = `${CONTEXTO}
+
+Tu tarea: a partir de la lista de acciones sugeridas por las reglas del CRM y del resumen del portafolio, escribir el plan de trabajo de la semana para el director de atracción de inversiones. Prioriza por impacto (monto, avance, alineación al Plan México) y por urgencia (fechas próximas, contrapartes esperando respuesta, gestiones atoradas). Sé breve y directo.`;

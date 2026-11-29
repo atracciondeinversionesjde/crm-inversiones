@@ -1,0 +1,9 @@
+<div style="font-family:Arial,Helvetica,sans-serif;max-width:480px;margin:0 auto;color:#1c1b1a">
+  <p style="font-size:12px;letter-spacing:.08em;text-transform:uppercase;color:#8a1c3c;font-weight:bold;margin:0">Diplomacia Económica</p>
+  <h2 style="margin:6px 0 16px">CRM de Intereses de Inversión</h2>
+  <p>Tu código de acceso es:</p>
+  <p style="font-size:28px;font-weight:bold;letter-spacing:6px;margin:8px 0 20px">{{ .Token }}</p>
+  <p>O entra directamente con este enlace:</p>
+  <p><a href="{{ .SiteURL }}/auth/confirm?token_hash={{ .TokenHash }}&type=email" style="color:#8a1c3c">Entrar al CRM</a></p>
+  <p style="font-size:12px;color:#8a857f;margin-top:24px">El código vence en una hora. Si no solicitaste este acceso, ignora este correo.</p>
+</div>
