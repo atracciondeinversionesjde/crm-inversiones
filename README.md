@@ -24,7 +24,7 @@ Están en `src/lib/reglas.ts` y son explicables: al pasar el cursor por el punta
 
 ## Arquitectura
 
-- **Next.js 16** (App Router), alojado en **Vercel**.
+- **Next.js 16** (App Router), alojado en **Render** (plan gratuito; `render.yaml`). También funciona en Vercel.
 - **Supabase**: base de datos Postgres, inicio de sesión por código enviado al correo y almacenamiento de archivos. La seguridad por fila (`RLS`) impide leer o escribir datos a quien no esté en la lista de correos autorizados, aunque llegue a crear una sesión.
 - **API de Claude** (`claude-opus-5-5`, configurable con `CLAUDE_MODEL`): extracción de capturas, borradores ECO, análisis y plan semanal.
 - **Correo reenviado** (Fase 2): `POST /api/correo-entrante?token=…` recibe el JSON de un servicio de correo entrante (formato Postmark) y deja el correo procesado en la bandeja de "Capturar".
@@ -72,7 +72,7 @@ Los correos de acceso locales se ven en http://127.0.0.1:54324.
    - En *Authentication → URL Configuration*: `Site URL` con el dominio de Vercel.
    - En *Authentication → Emails*: usar la plantilla `supabase/templates/acceso.html` para "Magic Link" y "Confirm signup".
    - En *Authentication → SMTP*: configurar un SMTP propio (Gmail con contraseña de aplicación, Resend, etc.). El SMTP de prueba de Supabase solo envía a miembros del equipo de la organización.
-2. **Vercel**: importar el repositorio y definir las variables de `.env.example`: `NEXT_PUBLIC_SUPABASE_URL`, `NEXT_PUBLIC_SUPABASE_ANON_KEY`, `SUPABASE_SERVICE_ROLE_KEY`, `ANTHROPIC_API_KEY` y, para la Fase 2, `CORREO_ENTRANTE_TOKEN`.
+2. **Render**: *New → Blueprint* con este repositorio (usa `render.yaml`) y definir las variables de `.env.example`: `NEXT_PUBLIC_SUPABASE_URL`, `NEXT_PUBLIC_SUPABASE_ANON_KEY`, `SUPABASE_SERVICE_ROLE_KEY`, `ANTHROPIC_API_KEY` y, para la Fase 2, `CORREO_ENTRANTE_TOKEN`.
 3. **Correo entrante (Fase 2)**: crear un servidor en Postmark y apuntar su *Inbound webhook* a `https://DOMINIO/api/correo-entrante?token=CORREO_ENTRANTE_TOKEN`. Postmark da una dirección de reenvío; también se puede usar un dominio propio.
 
 ## Transferencia a otra persona
@@ -81,6 +81,6 @@ Todo vive en cuentas que se pueden transferir sin migrar datos:
 
 - **GitHub**: transferir el repositorio o agregar a la persona como administradora.
 - **Supabase**: invitar a la persona a la organización como *Owner* (*Organization → Team*). Si hace falta, transferir el proyecto a otra organización (*Project Settings → General → Transfer project*).
-- **Vercel**: invitar a la persona al equipo como *Owner*, o transferir el proyecto (*Settings → Advanced → Transfer*).
-- **Anthropic**: la nueva persona crea su propia llave en console.anthropic.com y la reemplaza en Vercel.
+- **Render**: invitar a la persona al *workspace* como administradora, o transferir el servicio.
+- **Anthropic**: la nueva persona crea su propia llave en console.anthropic.com y la reemplaza en Render.
 - **Acceso al CRM**: en *Administración*, darle rol de Administrador.
