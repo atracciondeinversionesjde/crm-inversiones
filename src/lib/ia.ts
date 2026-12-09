@@ -4,7 +4,7 @@ import { betaZodOutputFormat } from "@anthropic-ai/sdk/helpers/beta/zod";
 import { z } from "zod";
 import { ETAPAS, TIPOS_ECO } from "./tipos";
 
-export const MODELO = process.env.CLAUDE_MODEL || "claude-opus-5-5";
+export const MODELO = process.env.CLAUDE_MODEL || "claude-sonnet-5-5";
 
 let cliente: Anthropic | null = null;
 function claude() {

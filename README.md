@@ -26,7 +26,7 @@ Están en `src/lib/reglas.ts` y son explicables: al pasar el cursor por el punta
 
 - **Next.js 16** (App Router), alojado en **Render** (plan gratuito; `render.yaml`). También funciona en Vercel.
 - **Supabase**: base de datos Postgres, inicio de sesión por código enviado al correo y almacenamiento de archivos. La seguridad por fila (`RLS`) impide leer o escribir datos a quien no esté en la lista de correos autorizados, aunque llegue a crear una sesión.
-- **API de Claude** (`claude-opus-5-5`, configurable con `CLAUDE_MODEL`): extracción de capturas, borradores ECO, análisis y plan semanal.
+- **API de Claude** (`claude-sonnet-5-5`, configurable con `CLAUDE_MODEL`): extracción de capturas, borradores ECO, análisis y plan semanal.
 - **Correo reenviado** (Fase 2): `POST /api/correo-entrante?token=…` recibe el JSON de un servicio de correo entrante (formato Postmark) y deja el correo procesado en la bandeja de "Capturar".
 
 ```
