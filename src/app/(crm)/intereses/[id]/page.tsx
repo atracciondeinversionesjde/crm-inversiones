@@ -47,12 +47,17 @@ export default async function Ficha({ params, searchParams }: PageProps<"/intere
   const relacionados = new Map<string, string>();
   for (const h of (hermanos ?? []) as unknown as { interests: { id: string; nombre: string } }[]) if (h.interests) relacionados.set(h.interests.id, h.interests.nombre);
 
-  // URLs firmadas para archivos subidos
-  const conArchivo = notices.filter((n) => n.archivo_path);
-  const firmadas: Record<string, string> = {};
-  if (conArchivo.length) {
-    const { data } = await supabase.storage.from("adjuntos").createSignedUrls(conArchivo.map((n) => n.archivo_path!), 3600);
-    data?.forEach((d, k) => d.signedUrl && (firmadas[conArchivo[k].id] = d.signedUrl));
+  // Anexos de cada notice, con enlaces temporales de descarga
+  const anexos: Record<string, { nombre: string; url: string; tipo: string | null }[]> = {};
+  if (ids.length) {
+    const { data: files } = await supabase.from("notice_files").select("notice_id, path, nombre, tipo").in("notice_id", ids).order("created_at");
+    if (files?.length) {
+      const { data: urls } = await supabase.storage.from("adjuntos").createSignedUrls(files.map((f) => f.path), 3600);
+      files.forEach((f, k) => {
+        const url = urls?.[k]?.signedUrl;
+        if (url) (anexos[f.notice_id] ??= []).push({ nombre: f.nombre, url, tipo: f.tipo });
+      });
+    }
   }
 
   const hayReunion = notices.some((n) => ["videollamada", "reunion"].includes(n.canal) || /reuni[oó]n|visita|videollamada/i.test(n.resumen ?? ""));
@@ -124,7 +129,7 @@ export default async function Ficha({ params, searchParams }: PageProps<"/intere
 
       <div className="grid xl:grid-cols-[1.25fr_1fr] gap-4 items-start">
         <div className="space-y-4">
-          <LineaTiempo interestId={i.id} notices={notices} firmadas={firmadas} puedeEditar={puedeEditar} />
+          <LineaTiempo interestId={i.id} notices={notices} anexos={anexos} puedeEditar={puedeEditar} />
         </div>
         <div className="space-y-4">
           <Analisis interestId={i.id} puedeEditar={puedeEditar} />

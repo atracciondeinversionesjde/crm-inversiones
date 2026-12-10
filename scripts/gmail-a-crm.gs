@@ -2,8 +2,9 @@
  * Gmail → CRM de Inversiones
  *
  * Revisa cada 5 minutos la bandeja de entrada de atracciondeinversiones.jde@gmail.com.
- * Cada correo NO LEÍDO se envía al CRM (con sus PDFs e imágenes adjuntas), que lo lee con
- * IA y lo deja en la bandeja de "Capturar" para que una persona lo confirme.
+ * Cada correo NO LEÍDO se envía al CRM con todos sus anexos y una copia del correo original.
+ * El CRM lo lee con IA y, si no hay dudas, actualiza solo el interés correspondiente (o crea
+ * uno nuevo). Si tiene dudas, lo deja en "Capturar → Bandeja por revisar".
  *
  * El CRM solo procesa correos cuyo remitente esté en su lista de correos autorizados
  * (por ejemplo, cuando reenvías un notice desde adaniels@sre.gob.mx). Los demás se ignoran.
@@ -37,6 +38,15 @@ function procesarCorreos() {
           ContentType: a.getContentType(),
           Content: Utilities.base64Encode(a.getBytes()),
         }));
+      // Respaldo: el correo original completo (.eml), tal como llegó
+      const crudo = m.getRawContent();
+      if (crudo.length < 20 * 1024 * 1024) {
+        adjuntos.push({
+          Name: 'correo-original.eml',
+          ContentType: 'message/rfc822',
+          Content: Utilities.base64Encode(crudo, Utilities.Charset.UTF_8),
+        });
+      }
       const de = m.getFrom();
       const correo = (de.match(/<([^>]+)>/) || [null, de])[1].trim().toLowerCase();
       const cuerpo = {

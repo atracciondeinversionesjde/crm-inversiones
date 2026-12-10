@@ -1,0 +1,308 @@
+import "server-only";
+import type { SupabaseClient } from "@supabase/supabase-js";
+import { hoyISO } from "./formato";
+import { ETAPA_ORDEN, type Estatus, type Etapa } from "./tipos";
+
+export type NoticeAplicar = {
+  incluir: boolean;
+  existenteId?: string | null;
+  numero: string;
+  fecha: string | null;
+  canal: string;
+  direccion: string;
+  remitente: string | null;
+  destinatarios: string | null;
+  asunto: string | null;
+  resumen: string;
+  refs: string[];
+};
+
+export type ArchivoAplicar = { path: string; nombre: string; tipo: string; tamano?: number | null };
+
+export type DatosAplicar = {
+  nombre?: string | null;
+  pais?: string | null;
+  sector?: string | null;
+  tipo_inversionista?: string | null;
+  tipos_inversion?: string[];
+  monto_usd?: number | null;
+  empleos?: number | null;
+  estados_destino?: string[];
+  descripcion_corta?: string | null;
+  necesidades?: string | null;
+  plan_mexico?: boolean | null;
+  rme?: string | null;
+  proxima_fecha?: string | null;
+  proxima_fecha_motivo?: string | null;
+};
+
+export type Aplicacion = {
+  destino: { modo: "existente"; interestId: string } | { modo: "nuevo"; ref_inicial: string };
+  datos: DatosAplicar;
+  actualizarDatos: boolean;
+  notices: NoticeAplicar[];
+  etapa: { etapa: Etapa; estatus: Estatus; motivo: string } | null;
+  tareas: string[];
+  gestiones: { actor: string; descripcion: string; estatus: string }[];
+  archivos: ArchivoAplicar[];
+  anexosDe?: number | null; // índice en `notices` al que se ligan los archivos
+  origen: "texto" | "pdf" | "imagen" | "correo";
+};
+
+export type Opciones = {
+  memberId: string | null;
+  /** true cuando lo hace el sistema (correo reenviado) con la llave de servicio */
+  sistema: boolean;
+  /** solo_vacios: no sobrescribe datos que ya tenían valor */
+  modoDatos: "sobrescribir" | "solo_vacios";
+  /** true: la etapa solo puede avanzar y nunca se marca Dormido o Descartado */
+  soloAvanzar: boolean;
+};
+
+export type Resumen = {
+  interestId: string;
+  nombre: string;
+  creado: boolean;
+  noticesNuevos: string[];
+  noticesYaExistian: string[];
+  anexos: number;
+  camposActualizados: string[];
+  etapa: { de: Etapa; a: Etapa } | null;
+  reactivado: boolean;
+  tareas: number;
+  gestiones: number;
+};
+
+const vacio = (v: unknown) => v == null || v === "" || (Array.isArray(v) && v.length === 0);
+const norm = (s: string) =>
+  s
+    .toUpperCase()
+    .normalize("NFD")
+    .replace(/[̀-ͯ]/g, "")
+    .replace(/[\s‑–]/g, "");
+
+export class ErrorAplicar extends Error {}
+
+export async function aplicarAlCRM(sb: SupabaseClient, a: Aplicacion, o: Opciones): Promise<Resumen> {
+  // RME por nombre
+  let rmeId: string | null = null;
+  if (a.datos.rme) {
+    const { data } = await sb.from("actors").select("id").ilike("nombre", a.datos.rme.trim()).maybeSingle();
+    rmeId = data?.id ?? null;
+  }
+
+  const propuestos: Record<string, unknown> = {
+    nombre: a.datos.nombre,
+    pais: a.datos.pais,
+    sector: a.datos.sector,
+    tipo_inversionista: a.datos.tipo_inversionista,
+    tipos_inversion: a.datos.tipos_inversion,
+    monto_usd: a.datos.monto_usd,
+    empleos: a.datos.empleos,
+    estados_destino: a.datos.estados_destino,
+    descripcion_corta: a.datos.descripcion_corta,
+    necesidades: a.datos.necesidades,
+    plan_mexico: a.datos.plan_mexico ?? undefined,
+    proxima_fecha: a.datos.proxima_fecha && a.datos.proxima_fecha >= hoyISO() ? a.datos.proxima_fecha : null,
+    proxima_fecha_motivo: a.datos.proxima_fecha && a.datos.proxima_fecha >= hoyISO() ? a.datos.proxima_fecha_motivo : null,
+    rme_id: rmeId,
+  };
+  const limpios = Object.fromEntries(Object.entries(propuestos).filter(([, v]) => !vacio(v) && v !== undefined));
+
+  // ---------------- 1) Interés destino
+  let interestId: string;
+  let creado = false;
+  let actual: Record<string, unknown> | null = null;
+  const fechas = a.notices.filter((n) => n.incluir && n.fecha).map((n) => n.fecha!).sort();
+
+  if (a.destino.modo === "nuevo") {
+    const ref = a.destino.ref_inicial.trim();
+    if (!ref) throw new ErrorAplicar("Indica la referencia del notice inicial.");
+    const { data: ya } = await sb.from("interests").select("*").eq("ref_inicial", ref).maybeSingle();
+    if (ya) {
+      if (!o.sistema) throw new ErrorAplicar(`Ya existe un interés con la referencia ${ref}.`);
+      interestId = ya.id;
+      actual = ya;
+    } else {
+      const { data, error } = await sb
+        .from("interests")
+        .insert({
+          ref_inicial: ref,
+          fecha_inicio: fechas[0] ?? hoyISO(),
+          responsable_id: o.memberId,
+          updated_by: o.memberId,
+          ...limpios,
+          nombre: (a.datos.nombre ?? "").trim() || ref,
+        })
+        .select("id")
+        .single();
+      if (error) throw new ErrorAplicar(error.message);
+      interestId = data.id;
+      creado = true;
+    }
+  } else {
+    interestId = a.destino.interestId;
+    const { data } = await sb.from("interests").select("*").eq("id", interestId).single();
+    actual = data;
+  }
+
+  // ---------------- 2) Datos
+  const camposActualizados: string[] = [];
+  if (!creado && actual && a.actualizarDatos) {
+    const cambios: Record<string, unknown> = {};
+    for (const [k, v] of Object.entries(limpios)) {
+      if (k === "nombre") continue; // el nombre no se cambia automáticamente
+      const previo = actual[k];
+      const esFecha = k === "proxima_fecha" || k === "proxima_fecha_motivo";
+      if (o.modoDatos === "sobrescribir" || vacio(previo) || (esFecha && (vacio(actual.proxima_fecha) || String(actual.proxima_fecha) < hoyISO()))) {
+        if (JSON.stringify(previo) !== JSON.stringify(v)) cambios[k] = v;
+      }
+    }
+    if (Object.keys(cambios).length) {
+      const { error } = await sb.from("interests").update({ ...cambios, updated_by: o.memberId }).eq("id", interestId);
+      if (error) throw new ErrorAplicar(error.message);
+      camposActualizados.push(...Object.keys(cambios));
+    }
+  }
+
+  // ---------------- 3) Notices (sin duplicar)
+  const idsPorIndice: (string | null)[] = [];
+  const noticesNuevos: string[] = [];
+  const noticesYaExistian: string[] = [];
+  let huboEntranteNuevo = false;
+  for (const n of a.notices) {
+    if (!n.incluir) {
+      idsPorIndice.push(null);
+      continue;
+    }
+    let noticeId = n.existenteId ?? null;
+    if (!noticeId) {
+      // ¿ya está registrado con el mismo número (y fecha, si se conoce)?
+      const digitos = (n.numero.match(/\d{3,}/g) ?? []).sort((x, y) => y.length - x.length)[0];
+      const patron = digitos ? `%${digitos}%` : n.numero.trim().replace(/[%_]/g, "\\$&");
+      const { data: cands } = await sb.from("notices").select("id, numero, fecha").ilike("numero", patron).limit(50);
+      const hit = (cands ?? []).find((c) => norm(c.numero) === norm(n.numero) && (!n.fecha || !c.fecha || c.fecha === n.fecha));
+      if (hit) noticeId = hit.id;
+    }
+    if (noticeId) {
+      noticesYaExistian.push(n.numero);
+    } else {
+      const { data, error } = await sb
+        .from("notices")
+        .insert({
+          numero: n.numero.trim(),
+          fecha: n.fecha || null,
+          canal: n.canal,
+          direccion: n.direccion,
+          remitente: n.remitente,
+          destinatarios: n.destinatarios,
+          asunto: n.asunto,
+          resumen: n.resumen,
+          refs: n.refs,
+          origen: a.origen,
+          created_by: o.memberId,
+        })
+        .select("id")
+        .single();
+      if (error) throw new ErrorAplicar(error.message);
+      noticeId = data.id as string;
+      noticesNuevos.push(n.numero);
+      if (n.direccion === "entrante") huboEntranteNuevo = true;
+    }
+    idsPorIndice.push(noticeId);
+    await sb.from("notice_interests").upsert({ notice_id: noticeId, interest_id: interestId }, { onConflict: "notice_id,interest_id", ignoreDuplicates: true });
+  }
+
+  // ---------------- 4) Anexos
+  let anexos = 0;
+  if (a.archivos.length) {
+    const destinoIdx =
+      a.anexosDe != null && idsPorIndice[a.anexosDe] ? a.anexosDe : idsPorIndice.findLastIndex((x) => x != null);
+    const noticeAnexos = destinoIdx >= 0 ? idsPorIndice[destinoIdx] : null;
+    if (noticeAnexos) {
+      const { data: previos } = await sb.from("notice_files").select("path").eq("notice_id", noticeAnexos);
+      const ya = new Set((previos ?? []).map((p) => p.path));
+      const filas = a.archivos.filter((f) => !ya.has(f.path)).map((f) => ({ notice_id: noticeAnexos, path: f.path, nombre: f.nombre, tipo: f.tipo, tamano: f.tamano ?? null }));
+      if (filas.length) {
+        const { error } = await sb.from("notice_files").insert(filas);
+        if (error) throw new ErrorAplicar(error.message);
+        anexos = filas.length;
+      }
+    }
+  }
+
+  // ---------------- 5) Etapa y estatus
+  let etapa: Resumen["etapa"] = null;
+  let reactivado = false;
+  const etapaActual = (actual?.etapa as Etapa | undefined) ?? (creado ? "recibido" : undefined);
+  const estatusActual = (actual?.estatus as Estatus | undefined) ?? "activo";
+  let nuevaEtapa: Etapa | null = null;
+  let nuevoEstatus: Estatus | null = null;
+  if (a.etapa) {
+    if (o.soloAvanzar) {
+      if (etapaActual && ETAPA_ORDEN[a.etapa.etapa] > ETAPA_ORDEN[etapaActual]) nuevaEtapa = a.etapa.etapa;
+    } else {
+      nuevaEtapa = a.etapa.etapa;
+      nuevoEstatus = a.etapa.estatus;
+    }
+  }
+  if (o.soloAvanzar && estatusActual === "dormido" && huboEntranteNuevo) {
+    nuevoEstatus = "activo";
+    reactivado = true;
+  }
+  if ((nuevaEtapa && nuevaEtapa !== etapaActual) || (nuevoEstatus && nuevoEstatus !== estatusActual)) {
+    const motivo = reactivado && !nuevaEtapa ? "Reactivado: llegó un notice nuevo" : a.etapa?.motivo ?? "Actualización por correo";
+    const { error } = o.sistema
+      ? await sb.rpc("cambiar_etapa_sistema", { p_interest: interestId, p_etapa: nuevaEtapa, p_estatus: nuevoEstatus, p_motivo: motivo, p_member: o.memberId })
+      : await sb.rpc("cambiar_etapa", { p_interest: interestId, p_etapa: nuevaEtapa, p_estatus: nuevoEstatus, p_motivo: motivo });
+    if (error) throw new ErrorAplicar(error.message);
+    if (nuevaEtapa && etapaActual && nuevaEtapa !== etapaActual) etapa = { de: etapaActual, a: nuevaEtapa };
+  }
+
+  // ---------------- 6) Tareas y gestiones (sin duplicar)
+  let tareas = 0;
+  if (a.tareas.length) {
+    const { data: pend } = await sb.from("tasks").select("titulo").eq("interest_id", interestId).eq("estatus", "pendiente");
+    const ya = new Set((pend ?? []).map((t) => t.titulo.trim().toLowerCase()));
+    const nuevas = [...new Set(a.tareas.map((t) => t.trim()).filter((t) => t && !ya.has(t.toLowerCase())))];
+    if (nuevas.length) {
+      await sb.from("tasks").insert(nuevas.map((t) => ({ interest_id: interestId, titulo: t, origen: "sugerida", responsable_id: o.memberId, created_by: o.memberId })));
+      tareas = nuevas.length;
+    }
+  }
+  let gestiones = 0;
+  if (a.gestiones.length) {
+    const { data: prev } = await sb.from("gestiones").select("actor, descripcion").eq("interest_id", interestId);
+    const ya = new Set((prev ?? []).map((g) => `${g.actor}|${g.descripcion ?? ""}`.toLowerCase()));
+    const primerNotice = idsPorIndice.find((x) => x != null) ?? null;
+    const nuevas = a.gestiones.filter((g) => !ya.has(`${g.actor}|${g.descripcion}`.toLowerCase()));
+    if (nuevas.length) {
+      await sb.from("gestiones").insert(
+        nuevas.map((g) => ({
+          interest_id: interestId,
+          actor: g.actor,
+          descripcion: g.descripcion,
+          estatus: g.estatus,
+          fecha_envio: fechas[fechas.length - 1] ?? hoyISO(),
+          notice_salida_id: primerNotice,
+        })),
+      );
+      gestiones = nuevas.length;
+    }
+  }
+
+  const { data: fin } = await sb.from("interests").select("nombre").eq("id", interestId).single();
+  return {
+    interestId,
+    nombre: fin?.nombre ?? "",
+    creado,
+    noticesNuevos,
+    noticesYaExistian,
+    anexos,
+    camposActualizados,
+    etapa,
+    reactivado,
+    tareas,
+    gestiones,
+  };
+}

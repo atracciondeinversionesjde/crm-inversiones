@@ -59,9 +59,9 @@ export async function buscarCandidatos(supabase: SupabaseClient, ext: Extraccion
   for (const n of ext.notices) for (const r of n.refs) refs.add(norm(r));
   for (const r of refs) {
     for (const n of porNumero.get(r) ?? []) {
-      for (const ni of (n.notice_interests ?? []) as unknown as { interests: { id: string; ref_inicial: string; nombre: string } }[]) {
-        if (ni.interests) add({ id: ni.interests.id, ref_inicial: ni.interests.ref_inicial, nombre: ni.interests.nombre, razon: `cita ${n.numero}` }, 10);
-      }
+      const ligados = ((n.notice_interests ?? []) as unknown as { interests: { id: string; ref_inicial: string; nombre: string } }[]).filter((x) => x.interests);
+      // una referencia compartida por varios intereses pesa menos
+      for (const ni of ligados) add({ id: ni.interests.id, ref_inicial: ni.interests.ref_inicial, nombre: ni.interests.nombre, razon: `cita ${n.numero}` }, 10 / ligados.length);
     }
   }
 
@@ -72,7 +72,7 @@ export async function buscarCandidatos(supabase: SupabaseClient, ext: Extraccion
     if (hit && !/^(MENSAJEWA|LLAMADA|CORREO|VIDEOLLAMADA)/.test(norm(n.numero))) {
       const ints = ((hit.notice_interests ?? []) as unknown as { interests: { id: string; ref_inicial: string; nombre: string } }[]).filter((x) => x.interests);
       existentes.push({ numero: hit.numero, noticeId: hit.id, intereses: ints.map((x) => x.interests.id) });
-      for (const x of ints) add({ id: x.interests.id, ref_inicial: x.interests.ref_inicial, nombre: x.interests.nombre, razon: `${hit.numero} ya está registrado` }, 12);
+      for (const x of ints) add({ id: x.interests.id, ref_inicial: x.interests.ref_inicial, nombre: x.interests.nombre, razon: `${hit.numero} ya está registrado` }, 12 / ints.length);
     }
   }
 
@@ -100,7 +100,9 @@ export async function buscarCandidatos(supabase: SupabaseClient, ext: Extraccion
   return { candidatos: [...cand.values()].sort((a, b) => b.fuerza - a.fuerza).slice(0, 6), existentes };
 }
 
-export type ArchivoCaptura = { path: string; nombre: string; tipo: string };
+export type ArchivoCaptura = { path: string; nombre: string; tipo: string; tamano?: number | null; paraIA?: boolean };
+const LIMITE_PDF = 24 * 1024 * 1024; // la API acepta hasta 32 MB por solicitud
+const LIMITE_IMG = 5 * 1024 * 1024;
 const IMG = ["image/png", "image/jpeg", "image/webp", "image/gif"] as const;
 
 /** Lee el material capturado con Claude, busca coincidencias y lo deja en la bandeja para revisión. */
@@ -109,19 +111,28 @@ export async function procesarCaptura(
   opts: { texto?: string | null; archivos: ArchivoCaptura[]; interestId?: string | null; origen: "texto" | "pdf" | "imagen" | "correo"; createdBy?: string | null; remitente?: string | null },
 ) {
   const contenido: Anthropic.Beta.BetaContentBlockParam[] = [];
+  const omitidos: string[] = [];
+  let bytesPdf = 0;
   for (const a of opts.archivos) {
+    if (a.paraIA === false) continue;
+    const legible = a.tipo === "application/pdf" || (IMG as readonly string[]).includes(a.tipo) || a.tipo.startsWith("text/") || /\.(txt|csv)$/i.test(a.nombre);
+    if (!legible) continue; // Word, Excel… se guardan como anexo pero no se leen
     const { data, error } = await supabase.storage.from("adjuntos").download(a.path);
     if (error || !data) throw new Error(`No se pudo leer el archivo ${a.nombre}`);
     const buf = Buffer.from(await data.arrayBuffer());
+    if (a.tipo === "application/pdf" && bytesPdf + buf.length > LIMITE_PDF) { omitidos.push(a.nombre); continue; }
+    if ((IMG as readonly string[]).includes(a.tipo) && buf.length > LIMITE_IMG) { omitidos.push(a.nombre); continue; }
+    if (a.tipo === "application/pdf") bytesPdf += buf.length;
     if (a.tipo === "application/pdf") {
       contenido.push({ type: "document", source: { type: "base64", media_type: "application/pdf", data: buf.toString("base64") }, title: a.nombre });
     } else if ((IMG as readonly string[]).includes(a.tipo)) {
       contenido.push({ type: "image", source: { type: "base64", media_type: a.tipo as (typeof IMG)[number], data: buf.toString("base64") } });
-    } else if (a.tipo.startsWith("text/") || a.tipo === "message/rfc822" || /\.(txt|eml|csv)$/i.test(a.nombre)) {
+    } else {
       contenido.push({ type: "text", text: `Archivo «${a.nombre}»:\n${buf.toString("utf8").slice(0, 200000)}` });
     }
-    // Otros formatos (Word, Excel…) se conservan como adjunto pero no se leen.
   }
+  const otros = opts.archivos.filter((a) => a.paraIA !== false && !contenido.some((c) => "title" in c && c.title === a.nombre)).map((a) => a.nombre);
+  if (otros.length) contenido.push({ type: "text", text: `Archivos adjuntos recibidos (no todos se pudieron leer): ${opts.archivos.filter((a) => a.paraIA !== false).map((a) => a.nombre).join(", ")}${omitidos.length ? `. Omitidos por tamaño: ${omitidos.join(", ")}` : ""}.` });
 
   let pista = "";
   if (opts.interestId) {
@@ -149,4 +160,76 @@ export async function procesarCaptura(
     .single();
   if (error) throw new Error(error.message);
   return { inboxId: item.id as string, extraccion: ext, candidatos, existentes };
+}
+
+// ======================================================================
+// Procesamiento automático de correos reenviados
+// ======================================================================
+const NUMERO_RME = /^[A-Z]{2,6}(-[A-Z]{2,4})?[-‑ ]?\d{2,6}/i;
+
+export type Decision =
+  | { auto: true; destino: { modo: "existente"; interestId: string } | { modo: "nuevo"; ref_inicial: string }; razon: string }
+  | { auto: false; razon: string };
+
+/** Decide si un correo se puede aplicar solo y a qué interés. Ante la duda, lo deja para revisión. */
+export function decidir(ext: Extraccion, candidatos: Candidato[]): Decision {
+  if (!ext.es_tema_inversion) return { auto: false, razon: "No parece tratar de un interés de inversión." };
+  if (!ext.notices.length) return { auto: false, razon: "No se identificó ninguna comunicación en el correo." };
+  const [top, segundo] = candidatos;
+  if (top && top.fuerza >= 8) {
+    if (segundo && segundo.fuerza >= 8 && segundo.fuerza >= top.fuerza * 0.6)
+      return { auto: false, razon: `Podría pertenecer a «${top.nombre}» o a «${segundo.nombre}».` };
+    return { auto: true, destino: { modo: "existente", interestId: top.id }, razon: top.razon };
+  }
+  const entrante = ext.notices.find((n) => n.direccion === "entrante" && NUMERO_RME.test(n.numero.trim()) && !/^ECO/i.test(n.numero.trim()));
+  if (entrante && ext.interes.nombre && !(top && top.fuerza >= 3)) {
+    return { auto: true, destino: { modo: "nuevo", ref_inicial: entrante.numero.trim() }, razon: `Interés nuevo reportado en ${entrante.numero}.` };
+  }
+  if (top) return { auto: false, razon: `Quizá pertenece a «${top.nombre}» (${top.razon}), pero no hay certeza.` };
+  return { auto: false, razon: "No se identificó a qué interés pertenece ni un notice inicial de una RME." };
+}
+
+/** Lee un correo reenviado y, si no hay dudas, lo aplica directamente al CRM. */
+export async function procesarCorreoAutomatico(
+  sb: SupabaseClient,
+  opts: { texto: string; archivos: ArchivoCaptura[]; memberId: string; remitente: string },
+) {
+  const r = await procesarCaptura(sb, { texto: opts.texto, archivos: opts.archivos, origen: "correo", createdBy: opts.memberId, remitente: opts.remitente });
+  const ext = r.extraccion;
+  const d = decidir(ext, r.candidatos);
+  if (!d.auto) {
+    await sb.from("inbox_items").update({ automatico: true, resultado: { aplicado: false, razon: d.razon } }).eq("id", r.inboxId);
+    return { aplicado: false as const, razon: d.razon, inboxId: r.inboxId };
+  }
+  const { aplicarAlCRM } = await import("./aplicar");
+  const resumen = await aplicarAlCRM(
+    sb,
+    {
+      destino: d.destino,
+      datos: ext.interes,
+      actualizarDatos: true,
+      notices: ext.notices.map((n) => {
+        const ex = r.existentes.find((e) => e.numero.replace(/\s/g, "").toUpperCase() === n.numero.replace(/\s/g, "").toUpperCase());
+        return { ...n, incluir: true, existenteId: ex?.noticeId ?? null };
+      }),
+      etapa: ext.etapa_sugerida ? { etapa: ext.etapa_sugerida, estatus: "activo", motivo: `Correo reenviado: ${ext.justificacion_etapa ?? ""}`.slice(0, 400) } : null,
+      tareas: ext.tareas_sugeridas.map((t) => t.titulo),
+      gestiones: ext.gestiones,
+      archivos: opts.archivos,
+      anexosDe: ext.anexos_de_notice,
+      origen: "correo",
+    },
+    { memberId: opts.memberId, sistema: true, modoDatos: "solo_vacios", soloAvanzar: true },
+  );
+  await sb
+    .from("inbox_items")
+    .update({
+      estatus: "procesado",
+      automatico: true,
+      interest_id: resumen.interestId,
+      processed_at: new Date().toISOString(),
+      resultado: { aplicado: true, razon: d.razon, ...resumen, tambien_menciona: ext.intereses_adicionales },
+    })
+    .eq("id", r.inboxId);
+  return { aplicado: true as const, resumen, inboxId: r.inboxId };
 }

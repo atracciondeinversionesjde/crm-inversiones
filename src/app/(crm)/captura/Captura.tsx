@@ -5,7 +5,7 @@ import { useRef, useState, useTransition } from "react";
 import { supabaseBrowser } from "@/lib/supabase/client";
 import { fechaCorta, mdd } from "@/lib/formato";
 import { CANAL_NOMBRE, ETAPA_NOMBRE, ETAPAS, type Etapa, type Estatus } from "@/lib/tipos";
-import { aplicarCaptura, descartarCaptura, type NoticeAplicar } from "./acciones";
+import { aplicarCaptura, descartarCaptura, reintentarCorreo, type NoticeAplicar } from "./acciones";
 
 type Candidato = { id: string; ref_inicial: string; nombre: string; razon: string; fuerza: number };
 type Existente = { numero: string; noticeId: string; intereses: string[] };
@@ -27,12 +27,24 @@ type Ext = {
   tareas_sugeridas: { titulo: string; detalle: string | null }[];
   gestiones: { actor: string; descripcion: string; estatus: string }[];
   notas: string | null;
+  es_tema_inversion?: boolean;
+  anexos_de_notice?: number | null;
 };
-type Pendiente = { id: string; origen: string; texto: string | null; archivos: { path: string; nombre: string; tipo: string }[]; extraccion: (Ext & { candidatos: Candidato[]; existentes: Existente[] }) | null; created_at: string; remitente_correo: string | null; estatus?: string; error?: string | null };
+type Pendiente = { id: string; origen: string; texto: string | null; archivos: { path: string; nombre: string; tipo: string }[]; extraccion: (Ext & { candidatos: Candidato[]; existentes: Existente[] }) | null; created_at: string; remitente_correo: string | null; estatus?: string; error?: string | null; automatico?: boolean; resultado?: { razon?: string } | null };
+type Reciente = {
+  id: string;
+  created_at: string;
+  remitente_correo: string | null;
+  interest_id: string | null;
+  resultado: {
+    nombre?: string; creado?: boolean; noticesNuevos?: string[]; noticesYaExistian?: string[]; anexos?: number;
+    camposActualizados?: string[]; etapa?: { de: Etapa; a: Etapa } | null; reactivado?: boolean; tareas?: number; gestiones?: number; tambien_menciona?: string[];
+  } | null;
+};
 
 const ACEPTA = "application/pdf,image/png,image/jpeg,image/webp,text/plain,.eml,.txt";
 
-export function Captura({ intereses, bandeja, interesInicial }: { intereses: { id: string; ref_inicial: string; nombre: string }[]; bandeja: Pendiente[]; interesInicial: string | null }) {
+export function Captura({ intereses, bandeja, recientes, interesInicial }: { intereses: { id: string; ref_inicial: string; nombre: string }[]; bandeja: Pendiente[]; recientes: Reciente[]; interesInicial: string | null }) {
   const router = useRouter();
   const [texto, setTexto] = useState("");
   const [archivos, setArchivos] = useState<File[]>([]);
@@ -140,9 +152,10 @@ export function Captura({ intereses, bandeja, interesInicial }: { intereses: { i
         </div>
       </div>
 
+      <div className="space-y-4">
       <aside className="card p-4">
         <h2 className="font-bold">Bandeja por revisar ({bandeja.length})</h2>
-        <p className="text-[12px] text-ink-3 mb-2">Capturas procesadas que aún no se confirman, incluidos los correos reenviados al CRM.</p>
+        <p className="text-[12px] text-ink-3 mb-2">Capturas que esperan confirmación y correos reenviados en los que el sistema tuvo dudas.</p>
         <ul className="divide-y divide-line">
           {bandeja.map((p) => (
             <li key={p.id} className="py-2 text-[13px]">
@@ -154,10 +167,24 @@ export function Captura({ intereses, bandeja, interesInicial }: { intereses: { i
                 {p.remitente_correo && ` · de ${p.remitente_correo}`}
               </div>
               <div className="text-[12px] text-ink-2 line-clamp-2">{p.extraccion?.resumen_general}</div>
+              {p.automatico && p.resultado?.razon && <div className="text-[12px] text-warn">Para revisar: {p.resultado.razon}</div>}
               {p.estatus === "error" && (
                 <div className="text-[12px] text-bad">
                   No se pudo procesar: {p.error}.{" "}
-                  <button className="underline" onClick={() => setTexto(p.texto ?? "")}>Cargar el texto para reintentar</button>
+                  {p.origen === "correo" ? (
+                    <button
+                      className="underline"
+                      onClick={async () => {
+                        const r = await reintentarCorreo(p.id);
+                        if ("error" in r) alert(`No se pudo: ${r.error}`);
+                        router.refresh();
+                      }}
+                    >
+                      Reintentar
+                    </button>
+                  ) : (
+                    <button className="underline" onClick={() => setTexto(p.texto ?? "")}>Cargar el texto para reintentar</button>
+                  )}
                 </div>
               )}
               <button className="text-[12px] text-ink-3 hover:text-bad" onClick={() => descartarCaptura(p.id).then(() => router.refresh())}>Descartar</button>
@@ -166,6 +193,39 @@ export function Captura({ intereses, bandeja, interesInicial }: { intereses: { i
           {!bandeja.length && <li className="py-2 text-ink-3 text-[13px]">Nada pendiente.</li>}
         </ul>
       </aside>
+
+      <aside className="card p-4">
+        <h2 className="font-bold">Aplicados automáticamente</h2>
+        <p className="text-[12px] text-ink-3 mb-2">Correos reenviados al CRM que se registraron solos.</p>
+        <ul className="divide-y divide-line">
+          {recientes.map((r) => {
+            const x = r.resultado ?? {};
+            const partes = [
+              x.creado ? "Interés nuevo" : null,
+              x.noticesNuevos?.length ? `${x.noticesNuevos.length} notice(s) nuevo(s): ${x.noticesNuevos.join(", ")}` : null,
+              x.anexos ? `${x.anexos} anexo(s)` : null,
+              x.etapa ? `etapa ${ETAPA_NOMBRE[x.etapa.de]} → ${ETAPA_NOMBRE[x.etapa.a]}` : null,
+              x.reactivado ? "reactivado" : null,
+              x.camposActualizados?.length ? `datos: ${x.camposActualizados.join(", ")}` : null,
+              x.tareas ? `${x.tareas} tarea(s)` : null,
+              x.gestiones ? `${x.gestiones} gestión(es)` : null,
+              !x.noticesNuevos?.length && !x.creado ? "sin novedades (ya estaba registrado)" : null,
+            ].filter(Boolean);
+            return (
+              <li key={r.id} className="py-2 text-[13px]">
+                {r.interest_id ? <a href={`/intereses/${r.interest_id}`} className="font-semibold hover:underline">{x.nombre ?? "Interés"}</a> : <b>{x.nombre}</b>}
+                <div className="text-[12px] text-ink-3">{fechaCorta(r.created_at)}{r.remitente_correo && ` · de ${r.remitente_correo}`}</div>
+                <div className="text-[12px] text-ink-2">{partes.join(" · ")}</div>
+                {x.tambien_menciona && x.tambien_menciona.length > 0 && (
+                  <div className="text-[12px] text-warn">También menciona: {x.tambien_menciona.join(", ")}. Captúralos por separado si son intereses distintos.</div>
+                )}
+              </li>
+            );
+          })}
+          {!recientes.length && <li className="py-2 text-ink-3 text-[13px]">Todavía no hay correos aplicados.</li>}
+        </ul>
+      </aside>
+      </div>
     </div>
   );
 }
@@ -213,6 +273,7 @@ function Revision({
         tareas: tareas.filter((t) => t.incluir).map((t) => t.titulo),
         gestiones: gestiones.filter((g) => g.incluir).map((g) => ({ actor: g.actor, descripcion: g.descripcion, estatus: g.estatus })),
         archivos,
+        anexosDe: ext.anexos_de_notice ?? null,
       });
       if ("error" in r) setError(r.error);
       else onListo(r.interestId);

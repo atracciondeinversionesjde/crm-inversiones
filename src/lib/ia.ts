@@ -121,6 +121,11 @@ export const EsquemaExtraccion = z.object({
     .array(z.object({ actor: z.string(), descripcion: z.string(), estatus: z.enum(["enviada", "respondida", "atendida"]) }))
     .describe("Solicitudes hechas a actores distintos de la RME (DGCP, AMSDE, SE, SEDECO X, cámaras…) que aparecen en el material, y si ya fueron respondidas."),
   notas: z.string().nullable().describe("Dudas, ambigüedades o datos que conviene verificar."),
+  es_tema_inversion: z.boolean().describe("true si el material trata de un interés o proyecto de inversión (o de su seguimiento); false si es publicidad, un aviso automático, un tema ajeno, etc."),
+  anexos_de_notice: z
+    .number()
+    .nullable()
+    .describe("Índice (empezando en 0) del elemento de 'notices' al que pertenecen los archivos adjuntos; normalmente el notice más reciente que menciona anexos o fichas. null si no hay adjuntos."),
 });
 export type Extraccion = z.infer<typeof EsquemaExtraccion>;
 
@@ -134,6 +139,8 @@ Reglas:
 - No inventes datos. Si algo no aparece, usa null o una lista vacía. Si infieres algo (p. ej. el año de un mensaje de WhatsApp), dilo en "notas".
 - Las fechas van en formato AAAA-MM-DD. Hoy es ${hoy}; en capturas de WhatsApp sin año, asume el año más reciente que no quede en el futuro.
 - En WhatsApp, identifica quién habla: el equipo de la JDE es la parte que escribe a la RME o al agregado.
+- Un correo reenviado puede traer un hilo completo: registra cada mensaje del hilo como un notice distinto, en orden cronológico, con su propio número, fecha, remitente y resumen. El reenvío en sí (la persona del equipo que manda el correo al CRM) no es un notice; solo si agrega comentarios propios, regístralos como una nota interna.
+- Si un mensaje no tiene número de notice (por ejemplo, un correo de una empresa o de una dependencia), usa como número "Correo <remitente> DD-MM-AAAA".
 - Para decidir si pertenece a un interés existente, usa primero las referencias (números de notice) y después el nombre de la empresa. Usa la referencia inicial EXACTA como aparece en el catálogo. Si no hay coincidencia clara, devuelve null.
 - La etapa sugerida debe reflejar el estado del interés DESPUÉS de este material, según las definiciones de etapas.
 

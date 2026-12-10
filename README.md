@@ -27,7 +27,7 @@ Están en `src/lib/reglas.ts` y son explicables: al pasar el cursor por el punta
 - **Next.js 16** (App Router), alojado en **Render** (plan gratuito; `render.yaml`). También funciona en Vercel.
 - **Supabase**: base de datos Postgres, inicio de sesión por código enviado al correo y almacenamiento de archivos. La seguridad por fila (`RLS`) impide leer o escribir datos a quien no esté en la lista de correos autorizados, aunque llegue a crear una sesión.
 - **API de Claude** (`claude-sonnet-5-5`, configurable con `CLAUDE_MODEL`): extracción de capturas, borradores ECO, análisis y plan semanal.
-- **Correo reenviado** (Fase 2): `POST /api/correo-entrante?token=…` recibe el JSON de un servicio de correo entrante (formato Postmark) y deja el correo procesado en la bandeja de "Capturar".
+- **Correo reenviado**: el script `scripts/gmail-a-crm.gs` (Google Apps Script en el Gmail del CRM) revisa cada 5 minutos los correos no leídos y los envía a `POST /api/correo-entrante?token=…`. El CRM guarda todos los anexos y el correo original, abre los correos adjuntos (.eml), lee el material con Claude y, si no hay dudas, **actualiza solo** el interés (o crea uno nuevo): notices sin duplicar, anexos ligados al notice, datos vacíos, etapa (solo hacia adelante), reactivación de intereses dormidos, tareas y gestiones. Si hay dudas, lo deja en "Capturar → Bandeja por revisar". Solo se procesan correos de remitentes autorizados.
 
 ```
 src/
@@ -73,7 +73,7 @@ Los correos de acceso locales se ven en http://127.0.0.1:54324.
    - En *Authentication → Emails*: usar la plantilla `supabase/templates/acceso.html` para "Magic Link" y "Confirm signup".
    - En *Authentication → SMTP*: configurar un SMTP propio (Gmail con contraseña de aplicación, Resend, etc.). El SMTP de prueba de Supabase solo envía a miembros del equipo de la organización.
 2. **Render**: *New → Blueprint* con este repositorio (usa `render.yaml`) y definir las variables de `.env.example`: `NEXT_PUBLIC_SUPABASE_URL`, `NEXT_PUBLIC_SUPABASE_ANON_KEY`, `SUPABASE_SERVICE_ROLE_KEY`, `ANTHROPIC_API_KEY` y, para la Fase 2, `CORREO_ENTRANTE_TOKEN`.
-3. **Correo entrante (Fase 2)**: crear un servidor en Postmark y apuntar su *Inbound webhook* a `https://DOMINIO/api/correo-entrante?token=CORREO_ENTRANTE_TOKEN`. Postmark da una dirección de reenvío; también se puede usar un dominio propio.
+3. **Correo entrante**: en el Gmail del CRM, crear un proyecto en script.google.com con `scripts/gmail-a-crm.gs`, guardar la propiedad `TOKEN` (= `CORREO_ENTRANTE_TOKEN`) y ejecutar `instalar()` una vez. (Alternativa: cualquier servicio de correo entrante con formato JSON de Postmark.)
 
 ## Transferencia a otra persona
 

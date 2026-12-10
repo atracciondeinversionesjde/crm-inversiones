@@ -9,12 +9,12 @@ import { agregarNotice, desligarNotice } from "./acciones";
 export function LineaTiempo({
   interestId,
   notices,
-  firmadas,
+  anexos,
   puedeEditar,
 }: {
   interestId: string;
   notices: Notice[];
-  firmadas: Record<string, string>;
+  anexos: Record<string, { nombre: string; url: string; tipo: string | null }[]>;
   puedeEditar: boolean;
 }) {
   const [abierto, setAbierto] = useState<string | null>(null);
@@ -112,7 +112,8 @@ export function LineaTiempo({
       <ol className="p-4 space-y-0">
         {visibles.map((n, k) => {
           const sale = n.direccion === "saliente";
-          const enlace = firmadas[n.id] ?? n.drive_url;
+          const enlace = n.drive_url;
+          const archivos = anexos[n.id] ?? [];
           const largo = (n.resumen ?? "").length > 280;
           return (
             <li key={n.id} className="relative pl-6 pb-4">
@@ -147,6 +148,11 @@ export function LineaTiempo({
                     Abrir documento
                   </a>
                 )}
+                {archivos.map((f, k) => (
+                  <a key={k} href={f.url} target="_blank" rel="noreferrer" className="chip !text-[11.5px] hover:underline" title={f.nombre}>
+                    {f.tipo === "application/pdf" ? "📄" : f.tipo?.startsWith("image/") ? "🖼" : f.tipo === "message/rfc822" ? "✉" : "📎"} {f.nombre.length > 40 ? f.nombre.slice(0, 37) + "…" : f.nombre}
+                  </a>
+                ))}
                 {n.refs?.length > 0 && <span className="text-ink-3">Ref.: {n.refs.join("; ")}</span>}
                 {puedeEditar && (
                   <button
