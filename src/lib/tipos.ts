@@ -151,6 +151,7 @@ export type Notice = {
   archivo_path: string | null;
   origen: string;
   created_at: string;
+  team_members?: { iniciales: string } | null; // quién lo registró
 };
 
 export type Gestion = {

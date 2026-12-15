@@ -80,7 +80,8 @@ export function textoExpediente(exp: Expediente): string {
   l.push(`\nHISTORIAL DE COMUNICACIONES (de la más antigua a la más reciente):`);
   for (const n of exp.notices) {
     const dir = n.direccion === "saliente" ? "ENVIADO por la JDE" : n.direccion === "interno" ? "NOTA INTERNA" : "RECIBIDO";
-    l.push(`- ${n.numero} | ${fechaCorta(n.fecha)} | ${dir} | ${n.canal} | ${n.remitente ?? "?"} → ${n.destinatarios ?? "?"}`);
+    const reg = n.origen !== "importacion" && n.created_at && n.created_at.slice(0, 10) !== n.fecha ? ` (registrado en el CRM el ${fechaCorta(n.created_at)})` : "";
+    l.push(`- ${n.numero} | ${fechaCorta(n.fecha)}${reg} | ${dir} | ${n.canal} | ${n.remitente ?? "?"} → ${n.destinatarios ?? "?"}`);
     if (n.asunto) l.push(`  Asunto: ${n.asunto}`);
     if (n.resumen) l.push(`  ${n.resumen.replace(/\s+/g, " ").trim()}`);
   }

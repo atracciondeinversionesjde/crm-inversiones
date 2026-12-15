@@ -2,7 +2,7 @@
 import clsx from "clsx";
 import Link from "next/link";
 import { useState, useTransition } from "react";
-import { fechaCorta, hoyISO } from "@/lib/formato";
+import { diaMX, fechaCorta, fechaHora, hoyISO, ORIGEN_NOMBRE } from "@/lib/formato";
 import { CANAL_NOMBRE, type Notice } from "@/lib/tipos";
 import { agregarNotice, desligarNotice } from "./acciones";
 
@@ -23,14 +23,27 @@ export function LineaTiempo({
   const [pendiente, start] = useTransition();
   const [filtro, setFiltro] = useState<"todos" | "entrante" | "saliente">("todos");
 
-  const visibles = notices.filter((n) => filtro === "todos" || n.direccion === filtro);
+  const [orden, setOrden] = useState<"evento" | "registro">("evento");
+  const visibles = notices
+    .filter((n) => filtro === "todos" || n.direccion === filtro)
+    .sort((a, b) =>
+      orden === "registro"
+        ? b.created_at.localeCompare(a.created_at)
+        : (b.fecha ?? "").localeCompare(a.fecha ?? "") || b.created_at.localeCompare(a.created_at),
+    );
 
   return (
     <section className="card">
       <div className="p-4 border-b border-line flex flex-wrap items-center gap-2">
         <div>
           <h2 className="font-bold">Línea de tiempo</h2>
-          <p className="text-[12px] text-ink-3">{notices.length} comunicaciones · de la más reciente a la más antigua</p>
+          <p className="text-[12px] text-ink-3">
+            {notices.length} comunicaciones ·{" "}
+            <select className="bg-transparent underline cursor-pointer" value={orden} onChange={(e) => setOrden(e.target.value as "evento" | "registro")} aria-label="Ordenar">
+              <option value="evento">por fecha del notice</option>
+              <option value="registro">por fecha de registro en el CRM</option>
+            </select>
+          </p>
         </div>
         <div className="ml-auto flex gap-1">
           {(["todos", "entrante", "saliente"] as const).map((f) => (
@@ -112,6 +125,7 @@ export function LineaTiempo({
       <ol className="p-4 space-y-0">
         {visibles.map((n, k) => {
           const sale = n.direccion === "saliente";
+          const desfase = n.fecha && n.origen !== "importacion" ? Math.round((Date.parse(diaMX(n.created_at)) - Date.parse(n.fecha)) / 86400000) : 0;
           const enlace = n.drive_url;
           const archivos = anexos[n.id] ?? [];
           const largo = (n.resumen ?? "").length > 280;
@@ -124,7 +138,7 @@ export function LineaTiempo({
               />
               <div className="flex flex-wrap items-baseline gap-x-2 gap-y-0.5">
                 <span className="font-bold">{n.numero}</span>
-                <span className="text-[12px] text-ink-3">{fechaCorta(n.fecha)}</span>
+                <span className="text-[12px] text-ink-3" title="Fecha del notice o de la conversación">{fechaCorta(n.fecha)}</span>
                 <span className={clsx("chip", sale ? "!bg-accent-soft !text-accent" : "!bg-info-soft !text-info")}>
                   {sale ? "↗ Enviado" : n.direccion === "interno" ? "Nota" : "↘ Recibido"}
                 </span>
@@ -132,6 +146,17 @@ export function LineaTiempo({
                 <span className="text-[12px] text-ink-2">
                   {n.remitente ?? "?"} → {n.destinatarios ?? "?"}
                 </span>
+              </div>
+              <div className="text-[11.5px] text-ink-3" title={`Registrado en el CRM el ${fechaHora(n.created_at)}`}>
+                {n.origen === "importacion" ? (
+                  <>Importado de la hoja original</>
+                ) : (
+                  <>
+                    Registrado el {fechaHora(n.created_at)}
+                    {n.team_members?.iniciales && <> por {n.team_members.iniciales}</>} · {ORIGEN_NOMBRE[n.origen] ?? n.origen}
+                    {desfase > 0 && <span className="text-warn"> · capturado {desfase === 1 ? "1 día" : `${desfase} días`} después</span>}
+                  </>
+                )}
               </div>
               {n.asunto && <div className="text-[13px] font-semibold mt-0.5">{n.asunto}</div>}
               <p className={clsx("text-[13px] text-ink-2 mt-1 whitespace-pre-line", !abierto && largo && "line-clamp-4", abierto !== n.id && largo && "line-clamp-4")}>

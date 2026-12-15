@@ -2,12 +2,13 @@
 import clsx from "clsx";
 import Link from "next/link";
 import { useMemo, useState } from "react";
-import { fechaCorta } from "@/lib/formato";
+import { fechaCorta, fechaHora, ORIGEN_NOMBRE } from "@/lib/formato";
 import { CANAL_NOMBRE, type Canal, type Direccion } from "@/lib/tipos";
 
 export type FilaNotice = {
   id: string; numero: string; fecha: string | null; canal: Canal; direccion: Direccion; remitente: string | null; destinatarios: string | null;
   asunto: string | null; resumen: string | null; drive_url: string | null;
+  created_at: string; origen: string; team_members: { iniciales: string } | null;
   notice_interests: { interests: { id: string; nombre: string; ref_inicial: string } | null }[];
 };
 
@@ -18,6 +19,7 @@ export function ListaNotices({ notices }: { notices: FilaNotice[] }) {
   const [desde, setDesde] = useState("");
   const [hasta, setHasta] = useState("");
   const [n, setN] = useState(100);
+  const [orden, setOrden] = useState<"evento" | "registro">("evento");
 
   const filas = useMemo(() => {
     const t = q.trim().toLowerCase();
@@ -31,8 +33,8 @@ export function ListaNotices({ notices }: { notices: FilaNotice[] }) {
         if (!s.includes(t)) return false;
       }
       return true;
-    });
-  }, [notices, q, dir, canal, desde, hasta]);
+    }).sort((a, b) => (orden === "registro" ? b.created_at.localeCompare(a.created_at) : (b.fecha ?? "").localeCompare(a.fecha ?? "")));
+  }, [notices, q, dir, canal, desde, hasta, orden]);
 
   return (
     <div className="space-y-4">
@@ -52,13 +54,17 @@ export function ListaNotices({ notices }: { notices: FilaNotice[] }) {
           <option value="">Todos los canales</option>
           {Object.entries(CANAL_NOMBRE).map(([k, v]) => <option key={k} value={k}>{v}</option>)}
         </select>
+        <select className="select !w-auto" value={orden} onChange={(e) => setOrden(e.target.value as "evento" | "registro")} aria-label="Ordenar">
+          <option value="evento">Ordenar por fecha del notice</option>
+          <option value="registro">Ordenar por fecha de registro</option>
+        </select>
         <label className="text-[12.5px] text-ink-2 inline-flex items-center gap-1">Desde <input type="date" className="input !w-auto" value={desde} onChange={(e) => setDesde(e.target.value)} /></label>
         <label className="text-[12.5px] text-ink-2 inline-flex items-center gap-1">Hasta <input type="date" className="input !w-auto" value={hasta} onChange={(e) => setHasta(e.target.value)} /></label>
       </div>
       <div className="card overflow-x-auto">
         <table className="tabla min-w-[900px]">
           <thead>
-            <tr><th>Número</th><th>Fecha</th><th>De → Para</th><th>Interés</th><th>Resumen</th></tr>
+            <tr><th>Número</th><th>Fecha</th><th>Registrado</th><th>De → Para</th><th>Interés</th><th>Resumen</th></tr>
           </thead>
           <tbody>
             {filas.slice(0, n).map((x) => (
@@ -69,6 +75,14 @@ export function ListaNotices({ notices }: { notices: FilaNotice[] }) {
                   {x.canal !== "oficio" && <div className="text-[11.5px] text-ink-3">{CANAL_NOMBRE[x.canal]}</div>}
                 </td>
                 <td className="whitespace-nowrap text-[12.5px]">{fechaCorta(x.fecha)}</td>
+                <td className="whitespace-nowrap text-[12px] text-ink-3">
+                  {x.origen === "importacion" ? "Hoja original" : (
+                    <>
+                      {fechaHora(x.created_at)}
+                      <div>{x.team_members?.iniciales ? `${x.team_members.iniciales} · ` : ""}{ORIGEN_NOMBRE[x.origen] ?? x.origen}</div>
+                    </>
+                  )}
+                </td>
                 <td className="text-[12.5px] max-w-[200px]">{x.remitente} → {x.destinatarios}</td>
                 <td className="text-[12.5px] max-w-[220px]">
                   {x.notice_interests.map((r) => r.interests && (

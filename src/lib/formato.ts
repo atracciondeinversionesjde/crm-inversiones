@@ -54,3 +54,25 @@ export function usd(v: number | null | undefined): string {
 export function plural(n: number, uno: string, varios: string) {
   return `${n.toLocaleString("es-MX")} ${n === 1 ? uno : varios}`;
 }
+
+/** Fecha y hora en la zona de la Ciudad de México: 17/12/2026 10:42 */
+export function fechaHora(iso: string | null | undefined): string {
+  if (!iso) return "—";
+  return new Date(iso).toLocaleString("es-MX", {
+    timeZone: "America/Mexico_City", day: "2-digit", month: "2-digit", year: "numeric", hour: "2-digit", minute: "2-digit", hour12: false,
+  }).replace(",", "");
+}
+
+/** Día (AAAA-MM-DD) de un timestamp en la zona de la Ciudad de México */
+export function diaMX(iso: string): string {
+  return new Date(iso).toLocaleDateString("en-CA", { timeZone: "America/Mexico_City" });
+}
+
+export const ORIGEN_NOMBRE: Record<string, string> = {
+  importacion: "importado de la hoja original",
+  correo: "correo reenviado",
+  pdf: "PDF capturado",
+  imagen: "captura de pantalla",
+  texto: "texto capturado",
+  manual: "registro manual",
+};

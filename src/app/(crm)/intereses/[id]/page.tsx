@@ -25,7 +25,7 @@ export default async function Ficha({ params, searchParams }: PageProps<"/intere
 
   const [{ data: rel }, { data: gestiones }, { data: tareas }, { data: historial }, { data: equipo }, { data: actores }, { data: borradores }] =
     await Promise.all([
-      supabase.from("notice_interests").select("notices(*)").eq("interest_id", id),
+      supabase.from("notice_interests").select("notices(*, team_members(iniciales))").eq("interest_id", id),
       supabase.from("gestiones").select("*").eq("interest_id", id).order("fecha_envio", { ascending: false }),
       supabase.from("tasks").select("*").eq("interest_id", id).order("created_at", { ascending: false }),
       supabase.from("stage_history").select("*, team_members(iniciales)").eq("interest_id", id).order("changed_at", { ascending: false }),

@@ -1,7 +1,7 @@
 "use client";
 import clsx from "clsx";
 import { useRef, useState, useTransition } from "react";
-import { fechaCorta, hoyISO } from "@/lib/formato";
+import { fechaCorta, fechaHora, hoyISO } from "@/lib/formato";
 import type { Miembro, Tarea } from "@/lib/tipos";
 import { agregarTarea, cambiarTarea } from "./acciones";
 
@@ -43,7 +43,8 @@ export function Tareas({ interestId, tareas, equipo, puedeEditar }: { interestId
                 {t.fecha_limite && (
                   <span className={clsx(t.estatus === "pendiente" && t.fecha_limite < hoy && "text-bad font-semibold")}> · vence {fechaCorta(t.fecha_limite)}</span>
                 )}
-                {t.origen === "importada" && " · importada de la hoja"}
+                {t.origen === "importada" ? " · importada de la hoja" : ` · creada ${fechaHora(t.created_at)}${t.origen === "sugerida" ? " (sugerida)" : ""}`}
+                {t.completed_at && t.estatus !== "pendiente" && ` · cerrada ${fechaHora(t.completed_at)}`}
               </div>
             </div>
             {puedeEditar && t.estatus === "pendiente" && (
