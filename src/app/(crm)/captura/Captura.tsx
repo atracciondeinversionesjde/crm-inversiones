@@ -54,6 +54,7 @@ export function Captura({ intereses, bandeja, recientes, interesInicial }: { int
   const [res, setRes] = useState<{ inboxId: string; ext: Ext; candidatos: Candidato[]; existentes: Existente[]; archivos: Pendiente["archivos"] } | null>(null);
   const inputRef = useRef<HTMLInputElement>(null);
   const [arrastrando, setArrastrando] = useState(false);
+  const [reintentando, setReintentando] = useState<string | null>(null);
 
   async function procesar() {
     setError(null);
@@ -173,14 +174,17 @@ export function Captura({ intereses, bandeja, recientes, interesInicial }: { int
                   No se pudo procesar: {p.error}.{" "}
                   {p.origen === "correo" ? (
                     <button
-                      className="underline"
+                      className="underline font-semibold disabled:no-underline disabled:opacity-70"
+                      disabled={reintentando === p.id}
                       onClick={async () => {
+                        setReintentando(p.id);
                         const r = await reintentarCorreo(p.id);
+                        setReintentando(null);
                         if ("error" in r) alert(`No se pudo: ${r.error}`);
                         router.refresh();
                       }}
                     >
-                      Reintentar
+                      {reintentando === p.id ? "Reintentando… (hasta un minuto)" : "Reintentar"}
                     </button>
                   ) : (
                     <button className="underline" onClick={() => setTexto(p.texto ?? "")}>Cargar el texto para reintentar</button>
