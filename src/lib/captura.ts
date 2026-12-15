@@ -2,7 +2,7 @@ import "server-only";
 import type { SupabaseClient } from "@supabase/supabase-js";
 import type Anthropic from "@anthropic-ai/sdk";
 import { hoyISO } from "./formato";
-import { EsquemaExtraccion, estructurado, sistemaExtraccion, type Extraccion } from "./ia";
+import { EsquemaExtraccion, estructurado, normalizarExtraccion, sistemaExtraccion, type Extraccion } from "./ia";
 
 export type Candidato = { id: string; ref_inicial: string; nombre: string; razon: string; fuerza: number };
 
@@ -143,7 +143,7 @@ export async function procesarCaptura(
   contenido.push({ type: "text", text: `${texto ? `Texto capturado:\n${texto}\n\n` : ""}Extrae la información para el CRM.${pista}` });
 
   const catalogo = await catalogoParaIA(supabase);
-  const ext = await estructurado({ esquema: EsquemaExtraccion, sistema: sistemaExtraccion(catalogo, hoyISO()), contenido, effort: "medium" });
+  const ext = normalizarExtraccion(await estructurado({ esquema: EsquemaExtraccion, sistema: sistemaExtraccion(catalogo, hoyISO()), contenido, effort: "medium" }));
   const { candidatos, existentes } = await buscarCandidatos(supabase, ext, opts.interestId ?? null);
 
   const { data: item, error } = await supabase

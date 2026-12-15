@@ -72,7 +72,8 @@ Estatus independientes de la etapa: activo, dormido (sin novedades por largo tie
 // ======================================================================
 // 1) Extracción de capturas (texto, PDF, imágenes de WhatsApp, correos)
 // ======================================================================
-export const EsquemaExtraccion = z.object({
+/** Forma normalizada (con null) que usa el resto del CRM. */
+const EsquemaExtraccionNormal = z.object({
   tipo_documento: z.enum(["notice_rme", "notice_eco", "whatsapp", "correo", "nota", "otro"]),
   resumen_general: z.string().describe("Una o dos frases sobre qué es este material."),
   notices: z
@@ -127,7 +128,98 @@ export const EsquemaExtraccion = z.object({
     .nullable()
     .describe("Índice (empezando en 0) del elemento de 'notices' al que pertenecen los archivos adjuntos; normalmente el notice más reciente que menciona anexos o fichas. null si no hay adjuntos."),
 });
-export type Extraccion = z.infer<typeof EsquemaExtraccion>;
+export type Extraccion = z.infer<typeof EsquemaExtraccionNormal>;
+
+/*
+ * Forma que se pide a Claude. La API admite pocos campos opcionales (null) en un esquema,
+ * así que aquí los datos ausentes se expresan como "" (texto), 0 (números) o -1 (índices),
+ * y normalizarExtraccion() los convierte a null.
+ */
+const T = (d: string) => z.string().describe(`${d} Cadena vacía si no aparece.`);
+export const EsquemaExtraccion = z.object({
+  tipo_documento: z.enum(["notice_rme", "notice_eco", "whatsapp", "correo", "nota", "otro"]),
+  resumen_general: z.string().describe("Una o dos frases sobre qué es este material."),
+  notices: z
+    .array(
+      z.object({
+        numero: z.string().describe("Número del notice (p. ej. MBI00844, ECO/2970/2026). Para WhatsApp: 'Mensaje WA DD-MM-AAAA'. Para llamadas: 'Llamada DD-MM-AAAA'."),
+        fecha: T("AAAA-MM-DD."),
+        canal: z.enum(["oficio", "correo", "whatsapp", "llamada", "videollamada", "reunion", "nota"]),
+        direccion: z.enum(["entrante", "saliente", "interno"]).describe("saliente si lo envía la JDE / Diplomacia Económica (ieg@sre.gob.mx); entrante si lo recibe."),
+        remitente: T("Nombre corto: 'Consulmex Mumbai', 'Embamex Vietnam', 'JDE', 'SE', 'AMSDE'…"),
+        destinatarios: T("Nombres cortos separados por coma, sin correos."),
+        asunto: T("Asunto."),
+        resumen: z.string().describe("Resumen de 2 a 5 frases en el estilo de la bitácora de la JDE: en tercera persona y en pasado, con los datos concretos (montos, fechas, estados, nombres de contraparte, solicitudes)."),
+        refs: z.array(z.string()).describe("Números citados en la línea 'Ref.:' o mencionados como antecedentes, sin la fecha."),
+        empresas: z.array(z.string()).describe("Empresas o inversionistas de los que trata este notice."),
+      }),
+    )
+    .describe("Cada comunicación distinta del material. Un hilo de correo o una conversación de WhatsApp de varios días puede contener varias."),
+  interes: z.object({
+    nombre: T("Nombre del inversionista principal."),
+    pais: T("País de origen."),
+    sector: T("Uno o más del catálogo, separados por coma."),
+    tipo_inversionista: T("Empresa, Fondo de inversiones, Banco, Asociación, Inversionista individual u Otro."),
+    tipos_inversion: z.array(z.string()),
+    monto_usd: z.number().describe("Monto estimado en dólares (convierte si viene en otra moneda e indícalo en notas). 0 si no se menciona."),
+    empleos: z.number().describe("Empleos estimados. 0 si no se menciona."),
+    estados_destino: z.array(z.string()).describe("Entidades federativas de México de interés."),
+    descripcion_corta: T("Una o dos frases: qué empresa es y qué quiere hacer en México."),
+    necesidades: T("Requerimientos o solicitudes concretas de la empresa."),
+    plan_mexico: z.boolean().describe("true si el proyecto está en sectores estratégicos del Plan México."),
+    rme: T("RME que reporta, con el nombre corto (p. ej. 'Consulmex Mumbai')."),
+    proxima_fecha: T("AAAA-MM-DD de la próxima visita, reunión o plazo relevante."),
+    proxima_fecha_motivo: T("Qué ocurre en la próxima fecha."),
+  }),
+  coincidencia: z.object({
+    ref_inicial: T("Si el material pertenece a un interés existente del catálogo, su referencia inicial EXACTA del catálogo."),
+    confianza: z.enum(["alta", "media", "baja"]),
+    razon: z.string(),
+  }),
+  intereses_adicionales: z.array(z.string()).describe("Otras empresas del mismo material que deberían registrarse como intereses separados."),
+  etapa_sugerida: z.enum(["recibido", "deteccion", "diagnostico", "vinculacion", "facilitacion", "decision", "concretado", "postinversion"]).nullable(),
+  estatus_sugerido: z.enum(["activo", "dormido", "descartado"]).nullable(),
+  justificacion_etapa: T("Por qué esa etapa."),
+  tareas_sugeridas: z.array(z.object({ titulo: z.string(), detalle: T("Detalle.") })).describe("Acciones concretas que la JDE debería hacer a partir de este material."),
+  gestiones: z
+    .array(z.object({ actor: z.string(), descripcion: z.string(), estatus: z.enum(["enviada", "respondida", "atendida"]) }))
+    .describe("Solicitudes hechas a actores distintos de la RME (DGCP, AMSDE, SE, SEDECO X, cámaras…) que aparecen en el material, y si ya fueron respondidas."),
+  notas: T("Dudas, ambigüedades o datos que conviene verificar."),
+  es_tema_inversion: z.boolean().describe("true si el material trata de un interés o proyecto de inversión (o de su seguimiento); false si es publicidad, un aviso automático, un tema ajeno, etc."),
+  anexos_de_notice: z
+    .number()
+    .describe("Índice (empezando en 0) del elemento de 'notices' al que pertenecen los archivos adjuntos; normalmente el notice más reciente que menciona anexos o fichas. -1 si no hay adjuntos."),
+});
+
+const nulo = (v: string) => (v && v.trim() ? v.trim() : null);
+const num = (v: number) => (typeof v === "number" && isFinite(v) && v > 0 ? v : null);
+
+/** Convierte la respuesta de Claude a la forma con null que usa el CRM. */
+export function normalizarExtraccion(e: z.infer<typeof EsquemaExtraccion>): Extraccion {
+  return {
+    ...e,
+    notices: e.notices.map((n) => ({ ...n, fecha: nulo(n.fecha), remitente: nulo(n.remitente), destinatarios: nulo(n.destinatarios), asunto: nulo(n.asunto) })),
+    interes: {
+      ...e.interes,
+      nombre: nulo(e.interes.nombre),
+      pais: nulo(e.interes.pais),
+      sector: nulo(e.interes.sector),
+      tipo_inversionista: nulo(e.interes.tipo_inversionista),
+      monto_usd: num(e.interes.monto_usd),
+      empleos: num(e.interes.empleos),
+      descripcion_corta: nulo(e.interes.descripcion_corta),
+      necesidades: nulo(e.interes.necesidades),
+      rme: nulo(e.interes.rme),
+      proxima_fecha: nulo(e.interes.proxima_fecha),
+      proxima_fecha_motivo: nulo(e.interes.proxima_fecha_motivo),
+    },
+    coincidencia: { ...e.coincidencia, ref_inicial: nulo(e.coincidencia.ref_inicial) },
+    justificacion_etapa: nulo(e.justificacion_etapa),
+    tareas_sugeridas: e.tareas_sugeridas.map((t) => ({ titulo: t.titulo, detalle: nulo(t.detalle) })),
+    notas: nulo(e.notas),
+    anexos_de_notice: e.anexos_de_notice >= 0 && e.anexos_de_notice < e.notices.length ? Math.floor(e.anexos_de_notice) : null,
+  };
+}
 
 export function sistemaExtraccion(catalogo: string, hoy: string) {
   return `${CONTEXTO}
@@ -136,7 +228,7 @@ Tu tarea: leer material que un integrante del equipo capturó (correo pegado, PD
 
 Reglas:
 - Todo en español de México, con la redacción sobria de la Cancillería.
-- No inventes datos. Si algo no aparece, usa null o una lista vacía. Si infieres algo (p. ej. el año de un mensaje de WhatsApp), dilo en "notas".
+- No inventes datos. Si algo no aparece, usa cadena vacía, 0 o una lista vacía, según el campo. Si infieres algo (p. ej. el año de un mensaje de WhatsApp), dilo en "notas".
 - Las fechas van en formato AAAA-MM-DD. Hoy es ${hoy}; en capturas de WhatsApp sin año, asume el año más reciente que no quede en el futuro.
 - En WhatsApp, identifica quién habla: el equipo de la JDE es la parte que escribe a la RME o al agregado.
 - Un correo reenviado puede traer un hilo completo: registra cada mensaje del hilo como un notice distinto, en orden cronológico, con su propio número, fecha, remitente y resumen. El reenvío en sí (la persona del equipo que manda el correo al CRM) no es un notice; solo si agrega comentarios propios, regístralos como una nota interna.
