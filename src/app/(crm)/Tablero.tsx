@@ -169,7 +169,7 @@ export function Tablero({ intereses, pesos }: { intereses: InterestSummary[]; pe
         <Kpi
           titulo="Aterrizada que empezó como interés"
           valor={mdd(suma(aterrInteres), "$0")}
-          nota={<>{plural(aterrInteres.length, "interés", "intereses")} · {conversion}% de los {reportados.length} que reportaron las RMEs ya aterrizó</>}
+          nota={<>{plural(aterrInteres.length, "interés", "intereses")} · {conversion}% de los {reportados.length} intereses reportados ya aterrizó</>}
           onClick={() => setUniverso("aterrizadas_interes")}
           activo={universo === "aterrizadas_interes"}
         />

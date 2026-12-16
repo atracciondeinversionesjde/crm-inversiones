@@ -6,7 +6,7 @@ export type Universo = "todo" | "seguimiento" | "intereses" | "aterrizadas" | "a
 export const UNIVERSOS: { id: Universo; nombre: string; ayuda: string }[] = [
   { id: "todo", nombre: "Todo el portafolio", ayuda: "Todos los registros: intereses de inversión e inversiones aterrizadas, de cualquier estatus." },
   { id: "seguimiento", nombre: "Intereses activos (aún sin aterrizar)", ayuda: "Intereses de inversión que se siguen trabajando y todavía no se concretan." },
-  { id: "intereses", nombre: "Todos los intereses que reportaron las RMEs", ayuda: "Todo lo que una RME reportó como interés de inversión: activo, aterrizado, dormido o descartado." },
+  { id: "intereses", nombre: "Todos los intereses reportados (cualquier estatus)", ayuda: "Todo lo que una RME reportó como interés de inversión: activo, aterrizado, dormido o descartado." },
   { id: "aterrizadas", nombre: "Toda la inversión aterrizada", ayuda: "Toda la inversión que ya se concretó, haya empezado o no como interés reportado." },
   { id: "aterrizadas_interes", nombre: "Aterrizada que empezó como interés", ayuda: "Intereses de inversión reportados por una RME que ya se concretaron." },
   { id: "aterrizadas_directas", nombre: "Aterrizada sin interés previo", ayuda: "Inversiones que se reportaron ya concretadas, sin un interés de inversión registrado antes." },
