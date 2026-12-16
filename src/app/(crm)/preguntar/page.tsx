@@ -1,9 +1,24 @@
+import type { Consulta } from "@/lib/consultas";
 import { sesion } from "@/lib/sesion";
 import { Preguntar } from "./Preguntar";
 
 export default async function PaginaPreguntar({ searchParams }: PageProps<"/preguntar">) {
-  const { supabase } = await sesion();
+  const { supabase, miembro, esAdmin } = await sesion();
   const sp = await searchParams;
-  const { data } = await supabase.from("interests").select("id, nombre, ref_inicial, etapa, estatus, origen_registro").order("nombre");
-  return <Preguntar intereses={data ?? []} inicial={typeof sp.q === "string" ? sp.q : ""} />;
+  const [{ data }, { data: historial }, { data: miembros }] = await Promise.all([
+    supabase.from("interests").select("id, nombre, ref_inicial, etapa, estatus, origen_registro").order("nombre"),
+    supabase.from("consultas").select("*").order("created_at", { ascending: false }).limit(500),
+    supabase.from("team_members").select("id, iniciales, nombre"),
+  ]);
+  return (
+    <Preguntar
+      intereses={data ?? []}
+      historialInicial={(historial ?? []) as Consulta[]}
+      miembros={miembros ?? []}
+      yo={miembro.id}
+      esAdmin={esAdmin}
+      inicial={typeof sp.q === "string" ? sp.q : ""}
+      consultaInicial={typeof sp.c === "string" ? sp.c : ""}
+    />
+  );
 }

@@ -1,5 +1,6 @@
 import { NextResponse } from "next/server";
 import { errorJson, sesionApi } from "@/lib/api";
+import { normalizarPregunta } from "@/lib/consultas";
 import { cargarIntereses } from "@/lib/datos";
 import { cargarExpediente, textoExpediente } from "@/lib/expediente";
 import { hoyISO, mdd } from "@/lib/formato";
@@ -80,7 +81,14 @@ export async function POST(req: Request) {
       .map((ref) => intereses.find((i) => i.ref_inicial === ref))
       .filter(Boolean)
       .map((i) => ({ id: i!.id, nombre: i!.nombre, ref: i!.ref_inicial }));
-    return NextResponse.json({ respuesta: r.respuesta, intereses: enlaces });
+    // 3) Guardar en el historial del equipo
+    const { data: guardada, error: errGuardar } = await s.supabase
+      .from("consultas")
+      .insert({ pregunta: pregunta.trim(), pregunta_norm: normalizarPregunta(pregunta), respuesta: r.respuesta, intereses: enlaces, autor_id: s.miembro.id })
+      .select("*")
+      .single();
+    if (errGuardar) console.error("No se guardó la consulta:", errGuardar.message);
+    return NextResponse.json({ respuesta: r.respuesta, intereses: enlaces, consulta: guardada ?? null });
   } catch (e) {
     return errorJson(e);
   }
