@@ -17,24 +17,42 @@ export const UMBRALES = {
   fechaProximaDias: 21, // visita/reunión próxima
 };
 
-export type Turno = "jde" | "contraparte" | "nadie";
+export type Turno = "jde" | "contraparte" | "informada" | "nadie";
 
+const ES_RME = /^(Consulmex|Embamex|Oficina|Embajada|Consulado)/i;
+
+/** ¿La RME del interés aparece como destinataria o en copia de la última comunicación? */
+export function rmeEnCopia(i: InterestSummary): boolean {
+  if (!i.rme_nombre) return false;
+  const texto = `${i.ultimo_notice_destinatarios ?? ""} ${i.ultimo_notice_cc ?? ""}`.toLowerCase();
+  if (!texto.trim()) return false;
+  const clave = i.rme_nombre.replace(/^(Consulmex|Embamex|Oficina)\s+/i, "").toLowerCase();
+  return texto.includes(i.rme_nombre.toLowerCase()) || (clave.length > 3 && texto.includes(clave));
+}
+
+/**
+ * ¿A quién le toca mover la siguiente pieza?
+ * - "informada": respondió una dependencia o la empresa con la RME en copia; la RME ya está enterada
+ *   y la JDE no necesita un notice para notificarle.
+ */
 export function turno(i: InterestSummary): Turno {
-  if (i.estatus !== "activo" || i.etapa === "concretado") return "nadie";
+  if (i.estatus !== "activo" || i.etapa === "aterrizado") return "nadie";
   if (!i.ultimo_notice_direccion) return "jde";
-  if (i.ultimo_notice_direccion === "entrante") return "jde";
-  return "contraparte";
+  if (i.ultimo_notice_direccion === "saliente") return "contraparte";
+  if (!ES_RME.test(i.ultimo_notice_remitente ?? "") && rmeEnCopia(i)) return "informada";
+  return "jde";
 }
 
 export const TURNO_NOMBRE: Record<Turno, string> = {
   jde: "Le toca a la JDE",
   contraparte: "Esperando a la RME / dependencia",
+  informada: "Respondieron con la RME en copia: no hace falta notificarle",
   nadie: "—",
 };
 
 export type Salud = "activo" | "enfriandose" | "frio" | "cerrado";
 export function salud(i: InterestSummary): Salud {
-  if (i.estatus !== "activo" || i.etapa === "concretado") return "cerrado";
+  if (i.estatus !== "activo" || i.etapa === "aterrizado") return "cerrado";
   const d = i.dias_sin_novedad ?? 0;
   if (d > UMBRALES.dormidoDias) return "frio";
   if (d > UMBRALES.tocarBaseDias) return "enfriandose";
@@ -47,58 +65,118 @@ export const SALUD_NOMBRE: Record<Salud, string> = {
   cerrado: "—",
 };
 
-// ---------------------------------------------------------------- Puntaje
-export type Puntaje = { total: number; razones: { pts: number; texto: string }[] };
-
-const PTS_ETAPA: Record<Etapa, number> = {
-  recibido: 6,
-  deteccion: 4,
-  diagnostico: 8,
-  vinculacion: 10,
-  facilitacion: 14,
-  decision: 10,
-  concretado: 0,
-  postinversion: 2,
+// ---------------------------------------------------------------- Puntaje (pesos editables)
+export type Pesos = {
+  monto_1000: number; // ≥ 1,000 MDD
+  monto_300: number; // ≥ 300 MDD
+  monto_100: number; // ≥ 100 MDD
+  monto_25: number; // ≥ 25 MDD
+  monto_5: number; // ≥ 5 MDD
+  monto_menor: number; // < 5 MDD
+  monto_sin: number; // sin monto estimado
+  prioridad_maxima: number;
+  prioridad_alta: number;
+  prioridad_media: number;
+  prioridad_baja: number;
+  etapa_identificado: number;
+  etapa_evaluacion: number;
+  etapa_acompanamiento: number;
+  etapa_decision: number;
+  plan_mexico: number;
+  pde_registrado: number;
+  turno_jde: number; // la última comunicación espera respuesta de la JDE
+  fecha_proxima: number; // visita o reunión en los próximos días
+  tareas_vencidas: number;
+  movimiento_reciente: number; // novedades en los últimos 30 días
+  frio: number; // más de 120 días sin novedades (normalmente negativo)
 };
 
-export function puntaje(i: InterestSummary, hoy = hoyISO()): Puntaje {
+export const PESOS_PREDETERMINADOS: Pesos = {
+  monto_1000: 30, monto_300: 25, monto_100: 20, monto_25: 14, monto_5: 8, monto_menor: 4, monto_sin: 3,
+  prioridad_maxima: 25, prioridad_alta: 15, prioridad_media: 7, prioridad_baja: 0,
+  etapa_identificado: 5, etapa_evaluacion: 8, etapa_acompanamiento: 12, etapa_decision: 10,
+  plan_mexico: 5, pde_registrado: 0, turno_jde: 10, fecha_proxima: 15, tareas_vencidas: 5, movimiento_reciente: 5, frio: -8,
+};
+
+export const PESOS_DESCRIPCION: { grupo: string; campos: { clave: keyof Pesos; nombre: string }[] }[] = [
+  {
+    grupo: "Monto estimado (solo cuenta el rango que aplica)",
+    campos: [
+      { clave: "monto_1000", nombre: "1,000 MDD o más" }, { clave: "monto_300", nombre: "300 a 999 MDD" },
+      { clave: "monto_100", nombre: "100 a 299 MDD" }, { clave: "monto_25", nombre: "25 a 99 MDD" },
+      { clave: "monto_5", nombre: "5 a 24 MDD" }, { clave: "monto_menor", nombre: "Menos de 5 MDD" }, { clave: "monto_sin", nombre: "Sin monto estimado" },
+    ],
+  },
+  {
+    grupo: "Prioridad que marca el equipo",
+    campos: [
+      { clave: "prioridad_maxima", nombre: "Máxima" }, { clave: "prioridad_alta", nombre: "Alta" },
+      { clave: "prioridad_media", nombre: "Media" }, { clave: "prioridad_baja", nombre: "Baja" },
+    ],
+  },
+  {
+    grupo: "Etapa del investor journey",
+    campos: [
+      { clave: "etapa_identificado", nombre: "Identificado" }, { clave: "etapa_evaluacion", nombre: "En evaluación" },
+      { clave: "etapa_acompanamiento", nombre: "En acompañamiento" }, { clave: "etapa_decision", nombre: "Por decidir" },
+    ],
+  },
+  {
+    grupo: "Señales",
+    campos: [
+      { clave: "plan_mexico", nombre: "Alineado al Plan México" },
+      { clave: "pde_registrado", nombre: "Registrado en el PDE" },
+      { clave: "turno_jde", nombre: "La última comunicación espera respuesta de la JDE" },
+      { clave: "fecha_proxima", nombre: `Visita, reunión o plazo en los próximos ${UMBRALES.fechaProximaDias} días` },
+      { clave: "tareas_vencidas", nombre: "Tiene tareas vencidas" },
+      { clave: "movimiento_reciente", nombre: "Hubo novedades en los últimos 30 días" },
+      { clave: "frio", nombre: `Más de ${UMBRALES.dormidoDias} días sin novedades (use un número negativo para restar)` },
+    ],
+  },
+];
+
+export type Puntaje = { total: number; razones: { pts: number; texto: string }[] };
+
+export function puntaje(i: InterestSummary, pesos: Pesos = PESOS_PREDETERMINADOS, hoy = hoyISO()): Puntaje {
+  const w = { ...PESOS_PREDETERMINADOS, ...pesos };
+  if (i.estatus !== "activo") return { total: 0, razones: [{ pts: 0, texto: `Interés ${i.estatus}` }] };
+  if (i.etapa === "aterrizado") return { total: 0, razones: [{ pts: 0, texto: "Inversión aterrizada (fuera del embudo)" }] };
   const r: { pts: number; texto: string }[] = [];
   const add = (pts: number, texto: string) => pts !== 0 && r.push({ pts, texto });
 
   const m = i.monto_usd ?? 0;
-  if (m >= 1e9) add(30, `Monto ${mdd(m)}`);
-  else if (m >= 3e8) add(25, `Monto ${mdd(m)}`);
-  else if (m >= 1e8) add(20, `Monto ${mdd(m)}`);
-  else if (m >= 2.5e7) add(14, `Monto ${mdd(m)}`);
-  else if (m >= 5e6) add(8, `Monto ${mdd(m)}`);
-  else if (m > 0) add(4, `Monto ${mdd(m)}`);
-  else add(3, "Monto sin estimar");
+  if (m >= 1e9) add(w.monto_1000, `Monto ${mdd(m)}`);
+  else if (m >= 3e8) add(w.monto_300, `Monto ${mdd(m)}`);
+  else if (m >= 1e8) add(w.monto_100, `Monto ${mdd(m)}`);
+  else if (m >= 2.5e7) add(w.monto_25, `Monto ${mdd(m)}`);
+  else if (m >= 5e6) add(w.monto_5, `Monto ${mdd(m)}`);
+  else if (m > 0) add(w.monto_menor, `Monto ${mdd(m)}`);
+  else add(w.monto_sin, "Monto sin estimar");
 
-  if (i.prioridad_manual === "maxima") add(25, "Prioridad marcada como Máxima");
-  else if (i.prioridad_manual === "alta") add(15, "Prioridad marcada como Alta");
-  else if (i.prioridad_manual === "media") add(7, "Prioridad marcada como Media");
+  if (i.prioridad_manual === "maxima") add(w.prioridad_maxima, "Prioridad Máxima");
+  else if (i.prioridad_manual === "alta") add(w.prioridad_alta, "Prioridad Alta");
+  else if (i.prioridad_manual === "media") add(w.prioridad_media, "Prioridad Media");
+  else if (i.prioridad_manual === "baja") add(w.prioridad_baja, "Prioridad Baja");
 
-  add(PTS_ETAPA[i.etapa], `Etapa avanzada (${i.etapa})`);
-  if (i.plan_mexico) add(5, "Alineado al Plan México");
-
-  if (turno(i) === "jde") add(10, "La última comunicación espera respuesta de la JDE");
-
+  const pe: Record<Exclude<Etapa, "aterrizado">, number> = {
+    identificado: w.etapa_identificado, evaluacion: w.etapa_evaluacion, acompanamiento: w.etapa_acompanamiento, decision: w.etapa_decision,
+  };
+  add(pe[i.etapa as Exclude<Etapa, "aterrizado">] ?? 0, `Etapa: ${i.etapa}`);
+  if (i.plan_mexico) add(w.plan_mexico, "Alineado al Plan México");
+  if (i.pipe_registro === "aprobado") add(w.pde_registrado, "Registrado en el PDE");
+  if (turno(i) === "jde") add(w.turno_jde, "La última comunicación espera respuesta de la JDE");
   if (i.proxima_fecha) {
     const d = diasEntre(hoy, i.proxima_fecha);
-    if (d >= 0 && d <= UMBRALES.fechaProximaDias) add(15, `Fecha próxima en ${d} días: ${i.proxima_fecha_motivo ?? ""}`.trim());
+    if (d >= 0 && d <= UMBRALES.fechaProximaDias) add(w.fecha_proxima, `Fecha próxima en ${d} días: ${i.proxima_fecha_motivo ?? ""}`.trim());
   }
-  if (i.tareas_vencidas > 0) add(5, `${i.tareas_vencidas} tarea(s) vencida(s)`);
-
+  if (i.tareas_vencidas > 0) add(w.tareas_vencidas, `${i.tareas_vencidas} tarea(s) vencida(s)`);
   const dias = i.dias_sin_novedad ?? 0;
-  if (dias <= 30) add(5, "Con movimiento reciente");
-  else if (dias > UMBRALES.dormidoDias) add(-8, `${dias} días sin novedades`);
-
-  if (i.estatus !== "activo") return { total: 0, razones: [{ pts: 0, texto: `Interés ${i.estatus}` }] };
-  if (i.etapa === "concretado") return { total: Math.round(r.reduce((s, x) => s + x.pts, 0) / 3), razones: r };
-  return { total: r.reduce((s, x) => s + x.pts, 0), razones: r };
+  if (dias <= 30) add(w.movimiento_reciente, "Novedades en los últimos 30 días");
+  else if (dias > UMBRALES.dormidoDias) add(w.frio, `${dias} días sin novedades`);
+  return { total: Math.round(r.reduce((s, x) => s + x.pts, 0)), razones: r };
 }
 
-// ---------------------------------------------------------------- Sugerencia de etapa (reglas)
+// ---------------------------------------------------------------- Avance automático de etapa (reglas)
 export function sugerenciaEtapa(
   i: InterestSummary,
   gestiones: Gestion[],
@@ -106,14 +184,12 @@ export function sugerenciaEtapa(
 ): { etapa: Etapa; razon: string } | null {
   if (i.estatus !== "activo") return null;
   const orden = ETAPA_ORDEN[i.etapa];
-  if (i.etapa === "recibido" && i.notices_salientes > 0)
-    return { etapa: "deteccion", razon: "Ya existe al menos un notice de respuesta de la JDE." };
-  if (orden < ETAPA_ORDEN.vinculacion && gestiones.some((g) => g.estatus !== "cancelada"))
-    return { etapa: "vinculacion", razon: "Hay gestiones enviadas a otros actores (DGCP, AMSDE, dependencias o cámaras)." };
-  if (orden < ETAPA_ORDEN.facilitacion && hayReunion)
-    return { etapa: "facilitacion", razon: "El historial registra reuniones o videollamadas con la empresa." };
-  if (orden < ETAPA_ORDEN.diagnostico && (i.necesidades ?? "").trim().length > 20)
-    return { etapa: "diagnostico", razon: "La empresa ya planteó necesidades o requerimientos concretos." };
+  if (orden < ETAPA_ORDEN.acompanamiento && gestiones.some((g) => g.estatus !== "cancelada"))
+    return { etapa: "acompanamiento", razon: "Hay gestiones con otros actores (DGCP, AMSDE, dependencias o cámaras)." };
+  if (orden < ETAPA_ORDEN.acompanamiento && hayReunion)
+    return { etapa: "acompanamiento", razon: "El historial registra reuniones, videollamadas o visitas." };
+  if (orden < ETAPA_ORDEN.evaluacion && (i.necesidades ?? "").trim().length > 20)
+    return { etapa: "evaluacion", razon: "La empresa ya planteó necesidades o solicitudes concretas." };
   return null;
 }
 
@@ -126,7 +202,7 @@ export type TipoAccion =
   | "tocar_base"
   | "proponer_dormido"
   | "proponer_descartar"
-  | "registro_pipe"
+  | "registro_pde"
   | "recibido_sin_acuse";
 
 export type Accion = {
@@ -148,7 +224,7 @@ export const SECCIONES_ACCION: { tipo: TipoAccion; nombre: string; ayuda: string
   { tipo: "gestion_sin_respuesta", nombre: "Gestiones sin respuesta", ayuda: `Solicitudes a otros actores con más de ${UMBRALES.gestionSinRespuestaDias} días sin respuesta: conviene reiterar.` },
   { tipo: "tarea", nombre: "Tareas pendientes", ayuda: "Tareas asignadas, primero las vencidas." },
   { tipo: "tocar_base", nombre: "Tocar base con la RME", ayuda: `Sin novedades en más de ${UMBRALES.tocarBaseDias} días: preguntar al agregado o a la RME.` },
-  { tipo: "registro_pipe", nombre: "Pedir registro en el PIPE", ayuda: "Intereses con avance que la RME no ha registrado." },
+  { tipo: "registro_pde", nombre: "Pedir registro en el PDE", ayuda: "Intereses con avance que la RME no ha registrado en el Plan de Diplomacia Económica." },
   { tipo: "proponer_dormido", nombre: "Proponer pasar a Dormido", ayuda: `Más de ${UMBRALES.dormidoDias} días sin novedades. Consultar vigencia o marcar como Dormido.` },
   { tipo: "proponer_descartar", nombre: "Proponer descartar", ayuda: `Más de ${UMBRALES.descartarDias} días sin novedades.` },
 ];
@@ -157,6 +233,7 @@ export function accionesSugeridas(
   intereses: InterestSummary[],
   gestiones: Gestion[],
   tareas: Tarea[],
+  pesos: Pesos = PESOS_PREDETERMINADOS,
   hoy = hoyISO(),
 ): Accion[] {
   const out: Accion[] = [];
@@ -164,9 +241,9 @@ export function accionesSugeridas(
 
   for (const i of intereses) {
     if (i.estatus !== "activo") continue;
-    const p = puntaje(i, hoy).total;
+    const p = puntaje(i, pesos, hoy).total;
     const dias = i.dias_sin_novedad ?? 0;
-    const cerrado = i.etapa === "concretado" || i.etapa === "postinversion";
+    const cerrado = i.etapa === "aterrizado";
 
     if (i.proxima_fecha) {
       const d = diasEntre(hoy, i.proxima_fecha);
@@ -182,7 +259,7 @@ export function accionesSugeridas(
     }
 
     if (cerrado) {
-      if (i.etapa === "concretado" && turno(i) === "jde" && dias >= UMBRALES.responderDias && dias <= UMBRALES.responderMax)
+      if (i.etapa === "aterrizado" && i.ultimo_notice_direccion === "entrante" && dias >= UMBRALES.responderDias && dias <= UMBRALES.responderMax)
         out.push({
           clave: `resp-${i.id}`, tipo: "responder", interes: i, puntaje: p,
           titulo: `Agradecer a ${i.rme_nombre ?? "la RME"}`,
@@ -192,7 +269,7 @@ export function accionesSugeridas(
       continue;
     }
 
-    if (i.etapa === "recibido" && dias <= UMBRALES.responderMax) {
+    if (i.etapa === "identificado" && i.notices_salientes === 0 && dias <= UMBRALES.responderMax) {
       out.push({
         clave: `acuse-${i.id}`, tipo: "recibido_sin_acuse", interes: i, puntaje: p + 20,
         titulo: `Acusar recibo a ${i.rme_nombre ?? "la RME"}`,
@@ -237,10 +314,10 @@ export function accionesSugeridas(
       });
     }
 
-    if (i.pipe_registro === "no_registrado" && ETAPA_ORDEN[i.etapa] >= ETAPA_ORDEN.diagnostico && i.rme_nombre)
+    if (i.pipe_registro === "no_registrado" && ETAPA_ORDEN[i.etapa] >= ETAPA_ORDEN.evaluacion && i.rme_nombre)
       out.push({
-        clave: `pipe-${i.id}`, tipo: "registro_pipe", interes: i, puntaje: p - 10,
-        titulo: `Solicitar a ${i.rme_nombre} el registro en el PIPE`,
+        clave: `pde-${i.id}`, tipo: "registro_pde", interes: i, puntaje: p - 10,
+        titulo: `Solicitar a ${i.rme_nombre} el registro en el PDE`,
         detalle: "El interés ya tiene avance y no está registrado.",
         borrador: "agradecimiento",
       });
@@ -254,7 +331,7 @@ export function accionesSugeridas(
     if (d < UMBRALES.gestionSinRespuestaDias) continue;
     out.push({
       clave: `ges-${g.id}`, tipo: "gestion_sin_respuesta", interes: i, gestionId: g.id,
-      puntaje: puntaje(i, hoy).total + Math.min(d, 60) / 6,
+      puntaje: puntaje(i, pesos, hoy).total + Math.min(d, 60) / 6,
       titulo: `${g.actor}: ${d} días sin respuesta`,
       detalle: (g.descripcion ?? "").slice(0, 180),
       borrador: ["DGCP", "AMSDE"].includes(g.actor) ? "canalizacion_sedeco" : g.actor === "JUCI" ? "solicitud_juci" : "reunion_dependencia",
@@ -268,7 +345,7 @@ export function accionesSugeridas(
     const vencida = t.fecha_limite ? t.fecha_limite < hoy : false;
     out.push({
       clave: `tarea-${t.id}`, tipo: "tarea", interes: i!, tareaId: t.id,
-      puntaje: (i ? puntaje(i, hoy).total : 0) + (vencida ? 30 : 0) + (t.fecha_limite ? 10 : 0),
+      puntaje: (i ? puntaje(i, pesos, hoy).total : 0) + (vencida ? 30 : 0) + (t.fecha_limite ? 10 : 0),
       titulo: t.titulo,
       detalle: t.fecha_limite ? `${vencida ? "Venció" : "Vence"} el ${t.fecha_limite.split("-").reverse().join("/")}` : "Sin fecha límite",
     });

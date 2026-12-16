@@ -2,9 +2,9 @@
 import clsx from "clsx";
 import { useState, useTransition } from "react";
 import { colorEtapa } from "@/components/Chips";
-import { fechaCorta } from "@/lib/formato";
+import { fechaCorta, hoyISO } from "@/lib/formato";
 import { ESTATUS_DESCRIPCION, ETAPA_CORTO, ETAPA_ORDEN, ETAPAS, type Etapa, type Estatus, type InterestSummary } from "@/lib/tipos";
-import { cambiarEtapa } from "./acciones";
+import { cambiarEtapa, marcarAterrizada } from "./acciones";
 
 const MOTIVOS = [
   "Sin respuesta de la RME o la empresa",
@@ -58,20 +58,33 @@ export function Etapas({
     if (!puedeEditar || e === i.etapa) return;
     const m = window.prompt(`Cambiar a «${ETAPA_CORTO[e]}». Motivo o evidencia (opcional):`, "");
     if (m === null) return;
+    if (e === "aterrizado") {
+      const monto = window.prompt("Monto aterrizado en dólares (deja vacío si aún no se conoce):", String(i.monto_aterrizado_usd ?? i.monto_usd ?? ""));
+      if (monto === null) return;
+      const fecha = window.prompt("Fecha del aterrizaje (AAAA-MM-DD):", i.fecha_aterrizaje ?? hoyISO());
+      if (fecha === null) return;
+      const n = Number(monto.replace(/[$,\s]/g, ""));
+      start(async () => {
+        setError(null);
+        const r = await marcarAterrizada(i.id, monto.trim() && isFinite(n) ? n : null, /^\d{4}-\d{2}-\d{2}$/.test(fecha) ? fecha : null, m || null);
+        if (r?.error) setError(r.error);
+      });
+      return;
+    }
     ejecutar(e, null, m || null);
   };
 
   const actual = ETAPA_ORDEN[i.etapa];
   return (
     <div className="mt-4 space-y-3">
-      <ol className="grid grid-cols-4 md:grid-cols-8 gap-1" aria-label="Etapas del proceso">
+      <ol className="grid grid-cols-5 gap-1" aria-label="Etapas del investor journey">
         {ETAPAS.map((e, k) => {
           const hecho = k <= actual;
           return (
-            <li key={e.id}>
+            <li key={e.id} className="relative group">
               <button
                 type="button"
-                title={e.criterio}
+                aria-describedby={`etapa-ayuda-${e.id}`}
                 disabled={!puedeEditar || pendiente}
                 onClick={() => moverA(e.id)}
                 className={clsx(
@@ -82,9 +95,22 @@ export function Etapas({
                 )}
                 style={{ background: hecho ? `color-mix(in srgb, ${colorEtapa(e.id)} ${k === actual ? 30 : 14}%, transparent)` : undefined }}
               >
-                <span className="block text-[10.5px] font-normal text-ink-3">{k}.</span>
+                <span className="block text-[10.5px] font-normal text-ink-3">{k + 1}.</span>
                 {e.corto}
               </button>
+              <div
+                id={`etapa-ayuda-${e.id}`}
+                role="tooltip"
+                className={clsx(
+                  "pointer-events-none absolute z-40 top-full mt-1.5 w-72 card p-3 text-[12px] leading-snug shadow-xl hidden group-hover:block group-focus-within:block",
+                  k >= 3 ? "right-0" : "left-0",
+                )}
+              >
+                <div className="font-bold text-[12.5px]">{e.nombre}</div>
+                <div className="mt-0.5">{e.descripcion}</div>
+                <div className="mt-1.5 text-ink-2"><b>Cuándo:</b> {e.criterio}</div>
+                <div className="mt-1 text-ink-3"><b>Automático:</b> {e.automatico}</div>
+              </div>
             </li>
           );
         })}
@@ -95,7 +121,11 @@ export function Etapas({
           <span>
             <b>Sugerencia:</b> pasar a <b>{ETAPA_CORTO[sugerida.etapa]}</b>. {sugerida.razon}
           </span>
-          <button className="btn btn-sm ml-auto" disabled={pendiente} onClick={() => ejecutar(sugerida.etapa, null, `Sugerencia automática: ${sugerida.razon}`)}>
+          <button
+            className="btn btn-sm ml-auto"
+            disabled={pendiente}
+            onClick={() => (sugerida.etapa === "aterrizado" ? moverA("aterrizado") : ejecutar(sugerida.etapa, null, `Sugerencia automática: ${sugerida.razon}`))}
+          >
             Aplicar
           </button>
         </div>

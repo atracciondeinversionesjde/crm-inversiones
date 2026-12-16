@@ -1,16 +1,20 @@
 import Link from "next/link";
 import { notFound } from "next/navigation";
-import { EtapaChip, PrioridadChip, SaludChip, TurnoChip } from "@/components/Chips";
+import { EtapaChip, OrigenChip, PrioridadChip, SaludChip, TurnoChip } from "@/components/Chips";
+import { cargarPesos } from "@/lib/datos";
 import { fechaCorta, mdd } from "@/lib/formato";
 import { puntaje, sugerenciaEtapa, TURNO_NOMBRE, turno } from "@/lib/reglas";
 import { sesion } from "@/lib/sesion";
-import { PIPE_NOMBRE, type Gestion, type InterestSummary, type Miembro, type Notice, type Tarea } from "@/lib/tipos";
+import { PIPE_NOMBRE, type Documento, type Gestion, type InterestSummary, type Miembro, type Notice, type Persona, type Tarea } from "@/lib/tipos";
 import { Analisis } from "./Analisis";
 import { Borrador } from "./Borrador";
 import { Datos } from "./Datos";
+import { Documentos, type DocConUrl } from "./Documentos";
 import { Etapas } from "./Etapas";
 import { Gestiones } from "./Gestiones";
 import { LineaTiempo } from "./LineaTiempo";
+import { Personas } from "./Personas";
+import { Resumen } from "./Resumen";
 import { Tareas } from "./Tareas";
 
 export default async function Ficha({ params, searchParams }: PageProps<"/intereses/[id]">) {
@@ -22,8 +26,9 @@ export default async function Ficha({ params, searchParams }: PageProps<"/intere
   const { data: i } = await supabase.from("interest_summary").select("*").eq("id", id).maybeSingle<InterestSummary>();
   if (!i) notFound();
   i.monto_usd = i.monto_usd == null ? null : Number(i.monto_usd);
+  i.monto_aterrizado_usd = i.monto_aterrizado_usd == null ? null : Number(i.monto_aterrizado_usd);
 
-  const [{ data: rel }, { data: gestiones }, { data: tareas }, { data: historial }, { data: equipo }, { data: actores }, { data: borradores }] =
+  const [{ data: rel }, { data: gestiones }, { data: tareas }, { data: historial }, { data: equipo }, { data: actores }, { data: borradores }, { data: personas }, pesos] =
     await Promise.all([
       supabase.from("notice_interests").select("notices(*, team_members(iniciales))").eq("interest_id", id),
       supabase.from("gestiones").select("*").eq("interest_id", id).order("fecha_envio", { ascending: false }),
@@ -32,6 +37,8 @@ export default async function Ficha({ params, searchParams }: PageProps<"/intere
       supabase.from("team_members").select("*").eq("activo", true).order("nombre"),
       supabase.from("actors").select("id, nombre, tipo").order("nombre"),
       supabase.from("drafts").select("*").eq("interest_id", id).order("created_at", { ascending: false }).limit(10),
+      supabase.from("personas").select("*").eq("interest_id", id).order("created_at"),
+      cargarPesos(supabase),
     ]);
 
   const notices = ((rel ?? []) as unknown as { notices: Notice }[])
@@ -47,22 +54,37 @@ export default async function Ficha({ params, searchParams }: PageProps<"/intere
   const relacionados = new Map<string, string>();
   for (const h of (hermanos ?? []) as unknown as { interests: { id: string; nombre: string } }[]) if (h.interests) relacionados.set(h.interests.id, h.interests.nombre);
 
-  // Anexos de cada notice, con enlaces temporales de descarga
-  const anexos: Record<string, { nombre: string; url: string; tipo: string | null }[]> = {};
-  if (ids.length) {
-    const { data: files } = await supabase.from("notice_files").select("notice_id, path, nombre, tipo").in("notice_id", ids).order("created_at");
-    if (files?.length) {
-      const { data: urls } = await supabase.storage.from("adjuntos").createSignedUrls(files.map((f) => f.path), 3600);
-      files.forEach((f, k) => {
-        const url = urls?.[k]?.signedUrl;
-        if (url) (anexos[f.notice_id] ??= []).push({ nombre: f.nombre, url, tipo: f.tipo });
-      });
-    }
+  // Documentos del interés y de sus notices. Si ya hay copia en el CRM se usa; si no, el enlace de Drive.
+  const { data: docsInteres } = await supabase.from("documentos").select("*").eq("interest_id", id);
+  const { data: docsNotices } = ids.length ? await supabase.from("documentos").select("*").in("notice_id", ids) : { data: [] };
+  const todos = [...new Map([...(docsInteres ?? []), ...(docsNotices ?? [])].map((d) => [d.id, d as Documento])).values()];
+  const conCopia = todos.filter((d) => d.path);
+  const firmadas = new Map<string, string>();
+  if (conCopia.length) {
+    const { data: urls } = await supabase.storage.from("adjuntos").createSignedUrls(conCopia.map((d) => d.path!), 3600);
+    conCopia.forEach((d, k) => urls?.[k]?.signedUrl && firmadas.set(d.id, urls[k].signedUrl));
   }
+  const docs: DocConUrl[] = todos
+    .map((d) => ({ ...d, url: firmadas.get(d.id) ?? d.drive_url ?? null, copia: firmadas.has(d.id) }))
+    .filter((d) => d.url);
+  const anexos: Record<string, DocConUrl[]> = {};
+  for (const d of docs) if (d.notice_id) (anexos[d.notice_id] ??= []).push(d);
 
   const hayReunion = notices.some((n) => ["videollamada", "reunion"].includes(n.canal) || /reuni[oó]n|visita|videollamada/i.test(n.resumen ?? ""));
-  const sugerida = sugerenciaEtapa(i, (gestiones ?? []) as Gestion[], hayReunion);
-  const p = puntaje(i);
+  let sugerida = sugerenciaEtapa(i, (gestiones ?? []) as Gestion[], hayReunion);
+  if (i.etapa !== "aterrizado") {
+    const { data: aviso } = await supabase
+      .from("inbox_items")
+      .select("created_at")
+      .eq("interest_id", id)
+      .eq("resultado->>etapaSugerida", "aterrizado")
+      .order("created_at", { ascending: false })
+      .limit(1)
+      .maybeSingle();
+    if (aviso) sugerida = { etapa: "aterrizado", razon: `Un correo registrado el ${fechaCorta(aviso.created_at)} indica que la inversión se concretó. Confirma el monto y la fecha.` };
+  }
+  const p = puntaje(i, pesos);
+  const enEmbudo = i.estatus === "activo" && i.etapa !== "aterrizado";
 
   return (
     <div className="space-y-4">
@@ -77,37 +99,42 @@ export default async function Ficha({ params, searchParams }: PageProps<"/intere
             <div className="text-ink-2 text-[13px] mt-1">
               {i.ref_inicial} · {i.rme_nombre ?? "Sin RME"} · {i.pais ?? "País por definir"} · {i.sector ?? "Sector por definir"} · desde {fechaCorta(i.fecha_inicio)}
             </div>
-            {i.descripcion_corta && <p className="mt-2 text-[13.5px] max-w-3xl">{i.descripcion_corta}</p>}
             <div className="flex flex-wrap gap-1.5 mt-3">
               <EtapaChip etapa={i.etapa} estatus={i.estatus} />
+              <OrigenChip i={i} />
               <PrioridadChip p={i.prioridad_manual} />
               <SaludChip i={i} />
               <TurnoChip i={i} />
               {i.plan_mexico && <span className="chip">Plan México</span>}
-              <span className="chip">PIPE: {PIPE_NOMBRE[i.pipe_registro] ?? i.pipe_registro}</span>
-              {i.ficha_url && <a className="chip hover:underline" href={i.ficha_url} target="_blank" rel="noreferrer">📄 Ficha</a>}
-              {i.carpeta_url && <a className="chip hover:underline" href={i.carpeta_url} target="_blank" rel="noreferrer">📁 Carpeta</a>}
+              <span className="chip" title="Plan de Diplomacia Económica">PDE: {PIPE_NOMBRE[i.pipe_registro] ?? i.pipe_registro}</span>
+              {i.carpeta_url && <a className="chip hover:underline" href={i.carpeta_url} target="_blank" rel="noreferrer">📁 Carpeta en Drive</a>}
             </div>
           </div>
           <div className="grid grid-cols-2 gap-x-6 gap-y-2 text-[13px]">
             <div>
-              <div className="text-ink-3 text-[12px]">Monto estimado</div>
-              <div className="text-xl font-bold num">{mdd(i.monto_usd, "Sin estimar")}</div>
+              <div className="text-ink-3 text-[12px]">{i.etapa === "aterrizado" ? "Monto aterrizado" : "Monto estimado"}</div>
+              <div className="text-xl font-bold num">{mdd(i.etapa === "aterrizado" ? i.monto_aterrizado_usd ?? i.monto_usd : i.monto_usd, "Sin estimar")}</div>
+              {i.etapa === "aterrizado" && i.monto_aterrizado_usd && i.monto_usd && i.monto_usd !== i.monto_aterrizado_usd && (
+                <div className="text-[11.5px] text-ink-3">Estimado al inicio: {mdd(i.monto_usd)}</div>
+              )}
             </div>
-            <div title={p.razones.map((r) => `${r.pts > 0 ? "+" : ""}${r.pts} ${r.texto}`).join("\n")}>
-              <div className="text-ink-3 text-[12px]">Prioridad calculada ⓘ</div>
-              <div className="text-xl font-bold num text-accent">{i.estatus === "activo" ? p.total : "—"}</div>
+            <div title={enEmbudo ? `Cómo se calculó:\n${p.razones.map((r) => `${r.pts > 0 ? "+" : ""}${r.pts}  ${r.texto}`).join("\n")}` : undefined}>
+              <div className="text-ink-3 text-[12px]">Prioridad calculada {enEmbudo && "ⓘ"}</div>
+              <div className="text-xl font-bold num text-accent">{enEmbudo ? p.total : "—"}</div>
             </div>
             <div>
               <div className="text-ink-3 text-[12px]">Turno</div>
-              <div className="font-semibold">{TURNO_NOMBRE[turno(i)]}</div>
+              <div className="font-semibold max-w-[220px]">{TURNO_NOMBRE[turno(i)]}</div>
             </div>
             <div>
-              <div className="text-ink-3 text-[12px]">Próxima fecha</div>
-              <div className="font-semibold">{i.proxima_fecha ? `${fechaCorta(i.proxima_fecha)} · ${i.proxima_fecha_motivo ?? ""}` : "—"}</div>
+              <div className="text-ink-3 text-[12px]">{i.etapa === "aterrizado" ? "Fecha de aterrizaje" : "Próxima fecha"}</div>
+              <div className="font-semibold">
+                {i.etapa === "aterrizado" ? fechaCorta(i.fecha_aterrizaje) : i.proxima_fecha ? `${fechaCorta(i.proxima_fecha)} · ${i.proxima_fecha_motivo ?? ""}` : "—"}
+              </div>
             </div>
           </div>
         </div>
+        <Resumen interes={i} puedeEditar={puedeEditar} />
         <Etapas interes={i} sugerida={sugerida} historial={historial ?? []} puedeEditar={puedeEditar} />
       </header>
 
@@ -132,6 +159,8 @@ export default async function Ficha({ params, searchParams }: PageProps<"/intere
           <LineaTiempo interestId={i.id} notices={notices} anexos={anexos} puedeEditar={puedeEditar} />
         </div>
         <div className="space-y-4">
+          <Documentos interestId={i.id} docs={docs} puedeEditar={puedeEditar} />
+          <Personas interestId={i.id} personas={(personas ?? []) as Persona[]} puedeEditar={puedeEditar} />
           <Analisis interestId={i.id} puedeEditar={puedeEditar} />
           <Tareas interestId={i.id} tareas={(tareas ?? []) as Tarea[]} equipo={(equipo ?? []) as Miembro[]} puedeEditar={puedeEditar} />
           <Gestiones interestId={i.id} gestiones={(gestiones ?? []) as Gestion[]} actores={actores ?? []} puedeEditar={puedeEditar} />

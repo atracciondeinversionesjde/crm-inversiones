@@ -51,7 +51,7 @@ export async function estructurado<S extends z.ZodType>(opts: {
 // ======================================================================
 // Contexto institucional compartido
 // ======================================================================
-const ETAPAS_TXT = ETAPAS.map((e) => `- ${e.id} (${e.nombre}): ${e.criterio}`).join("\n");
+const ETAPAS_TXT = ETAPAS.map((e) => `- ${e.id} (${e.nombre}): ${e.descripcion} ${e.criterio}`).join("\n");
 
 export const CONTEXTO = `Trabajas para la Dirección de Atracción de Inversiones de la Jefatura de Unidad de Diplomacia Económica (JDE) de la Secretaría de Relaciones Exteriores (SRE) de México.
 
@@ -63,7 +63,7 @@ Cómo funciona el proceso:
 - Cada interés se identifica por el número del notice con el que inició ("notice inicial").
 - La JDE canaliza los intereses a: DGCP (Dirección General de Coordinación Política, enlace con estados), AMSDE (Asociación Mexicana de Secretarías de Desarrollo Económico), SEDECOs estatales, JUCI (Jefatura de Unidad de Coordinación Intersectorial, enlace con dependencias federales), dependencias federales (SE, SENER, SEMARNAT, SHCP, SICT, Salud, Pemex, etc.), cámaras y asociaciones (AMPIP, AMIA, AMID, CANIETI, CMIC, CANACINTRA, FEMIA, etc.) y la Agenda del Canciller.
 - El seguimiento también ocurre por WhatsApp con los agregados económicos de las RMEs, por llamadas y videollamadas.
-- Las RMEs deben registrar los intereses en el PIPE (Plan Integral de Promoción Económica), también llamado PDE.
+- Las RMEs deben registrar los intereses en el PDE (Plan de Diplomacia Económica, antes llamado PIPE).
 
 Etapas del proceso de inversión:
 ${ETAPAS_TXT}
@@ -85,6 +85,7 @@ const EsquemaExtraccionNormal = z.object({
         direccion: z.enum(["entrante", "saliente", "interno"]).describe("saliente si lo envía la JDE / Diplomacia Económica (ieg@sre.gob.mx); entrante si lo recibe."),
         remitente: z.string().nullable().describe("Nombre corto: 'Consulmex Mumbai', 'Embamex Vietnam', 'JDE', 'SE', 'AMSDE'…"),
         destinatarios: z.string().nullable().describe("Nombres cortos separados por coma, sin correos."),
+        cc: z.string().nullable(),
         asunto: z.string().nullable(),
         resumen: z.string().describe("Resumen de 2 a 5 frases en el estilo de la bitácora de la JDE: en tercera persona y en pasado, con los datos concretos (montos, fechas, estados, nombres de contraparte, solicitudes)."),
         refs: z.array(z.string()).describe("Números citados en la línea 'Ref.:' o mencionados como antecedentes, sin la fecha."),
@@ -114,7 +115,7 @@ const EsquemaExtraccionNormal = z.object({
     razon: z.string(),
   }),
   intereses_adicionales: z.array(z.string()).describe("Otras empresas del mismo material que deberían registrarse como intereses separados."),
-  etapa_sugerida: z.enum(["recibido", "deteccion", "diagnostico", "vinculacion", "facilitacion", "decision", "concretado", "postinversion"]).nullable(),
+  etapa_sugerida: z.enum(["identificado", "evaluacion", "acompanamiento", "decision", "aterrizado"]).nullable(),
   estatus_sugerido: z.enum(["activo", "dormido", "descartado"]).nullable(),
   justificacion_etapa: z.string().nullable(),
   tareas_sugeridas: z.array(z.object({ titulo: z.string(), detalle: z.string().nullable() })).describe("Acciones concretas que la JDE debería hacer a partir de este material."),
@@ -123,6 +124,7 @@ const EsquemaExtraccionNormal = z.object({
     .describe("Solicitudes hechas a actores distintos de la RME (DGCP, AMSDE, SE, SEDECO X, cámaras…) que aparecen en el material, y si ya fueron respondidas."),
   notas: z.string().nullable().describe("Dudas, ambigüedades o datos que conviene verificar."),
   es_tema_inversion: z.boolean().describe("true si el material trata de un interés o proyecto de inversión (o de su seguimiento); false si es publicidad, un aviso automático, un tema ajeno, etc."),
+  personas: z.array(z.object({ nombre: z.string(), organizacion: z.string().nullable(), cargo: z.string().nullable(), correo: z.string().nullable(), telefono: z.string().nullable() })),
   anexos_de_notice: z
     .number()
     .nullable()
@@ -147,7 +149,8 @@ export const EsquemaExtraccion = z.object({
         canal: z.enum(["oficio", "correo", "whatsapp", "llamada", "videollamada", "reunion", "nota"]),
         direccion: z.enum(["entrante", "saliente", "interno"]).describe("saliente si lo envía la JDE / Diplomacia Económica (ieg@sre.gob.mx); entrante si lo recibe."),
         remitente: T("Nombre corto: 'Consulmex Mumbai', 'Embamex Vietnam', 'JDE', 'SE', 'AMSDE'…"),
-        destinatarios: T("Nombres cortos separados por coma, sin correos."),
+        destinatarios: T("Nombres cortos de los destinatarios directos (Para), separados por coma, sin correos."),
+        cc: T("Nombres cortos de quienes van en copia (CC), separados por coma, sin correos."),
         asunto: T("Asunto."),
         resumen: z.string().describe("Resumen de 2 a 5 frases en el estilo de la bitácora de la JDE: en tercera persona y en pasado, con los datos concretos (montos, fechas, estados, nombres de contraparte, solicitudes)."),
         refs: z.array(z.string()).describe("Números citados en la línea 'Ref.:' o mencionados como antecedentes, sin la fecha."),
@@ -177,7 +180,7 @@ export const EsquemaExtraccion = z.object({
     razon: z.string(),
   }),
   intereses_adicionales: z.array(z.string()).describe("Otras empresas del mismo material que deberían registrarse como intereses separados."),
-  etapa_sugerida: z.enum(["recibido", "deteccion", "diagnostico", "vinculacion", "facilitacion", "decision", "concretado", "postinversion"]).nullable(),
+  etapa_sugerida: z.enum(["identificado", "evaluacion", "acompanamiento", "decision", "aterrizado"]).nullable(),
   estatus_sugerido: z.enum(["activo", "dormido", "descartado"]).nullable(),
   justificacion_etapa: T("Por qué esa etapa."),
   tareas_sugeridas: z.array(z.object({ titulo: z.string(), detalle: T("Detalle.") })).describe("Acciones concretas que la JDE debería hacer a partir de este material."),
@@ -186,6 +189,17 @@ export const EsquemaExtraccion = z.object({
     .describe("Solicitudes hechas a actores distintos de la RME (DGCP, AMSDE, SE, SEDECO X, cámaras…) que aparecen en el material, y si ya fueron respondidas."),
   notas: T("Dudas, ambigüedades o datos que conviene verificar."),
   es_tema_inversion: z.boolean().describe("true si el material trata de un interés o proyecto de inversión (o de su seguimiento); false si es publicidad, un aviso automático, un tema ajeno, etc."),
+  personas: z
+    .array(
+      z.object({
+        nombre: z.string().describe("Nombre de la persona."),
+        organizacion: T("Organización: empresa, RME, dependencia, SEDECO, cámara…"),
+        cargo: T("Puesto o cargo."),
+        correo: T("Correo electrónico."),
+        telefono: T("Teléfono."),
+      }),
+    )
+    .describe("Personas relevantes para este interés que aparecen en el material (remitentes, destinatarios, copias o mencionadas): directivos de la empresa, funcionarios de RME, dependencias, SEDECOs, cámaras. No incluyas al equipo de la JDE ni buzones genéricos sin nombre de persona."),
   anexos_de_notice: z
     .number()
     .describe("Índice (empezando en 0) del elemento de 'notices' al que pertenecen los archivos adjuntos; normalmente el notice más reciente que menciona anexos o fichas. -1 si no hay adjuntos."),
@@ -198,7 +212,10 @@ const num = (v: number) => (typeof v === "number" && isFinite(v) && v > 0 ? v : 
 export function normalizarExtraccion(e: z.infer<typeof EsquemaExtraccion>): Extraccion {
   return {
     ...e,
-    notices: e.notices.map((n) => ({ ...n, fecha: nulo(n.fecha), remitente: nulo(n.remitente), destinatarios: nulo(n.destinatarios), asunto: nulo(n.asunto) })),
+    notices: e.notices.map((n) => ({ ...n, fecha: nulo(n.fecha), remitente: nulo(n.remitente), destinatarios: nulo(n.destinatarios), cc: nulo(n.cc), asunto: nulo(n.asunto) })),
+    personas: e.personas
+      .filter((p) => p.nombre.trim())
+      .map((p) => ({ nombre: p.nombre.trim(), organizacion: nulo(p.organizacion), cargo: nulo(p.cargo), correo: nulo(p.correo), telefono: nulo(p.telefono) })),
     interes: {
       ...e.interes,
       nombre: nulo(e.interes.nombre),
@@ -234,7 +251,8 @@ Reglas:
 - Un correo reenviado puede traer un hilo completo: registra cada mensaje del hilo como un notice distinto, en orden cronológico, con su propio número, fecha, remitente y resumen. El reenvío en sí (la persona del equipo que manda el correo al CRM) no es un notice; solo si agrega comentarios propios, regístralos como una nota interna.
 - Si un mensaje no tiene número de notice (por ejemplo, un correo de una empresa o de una dependencia), usa como número "Correo <remitente> DD-MM-AAAA".
 - Para decidir si pertenece a un interés existente, usa primero las referencias (números de notice) y después el nombre de la empresa. Usa la referencia inicial EXACTA como aparece en el catálogo. Si no hay coincidencia clara, devuelve null.
-- La etapa sugerida debe reflejar el estado del interés DESPUÉS de este material, según las definiciones de etapas.
+- La etapa sugerida debe reflejar el estado del interés DESPUÉS de este material, según las definiciones de etapas. Sugiere "aterrizado" solo si la empresa confirmó o anunció la inversión.
+- Distingue destinatarios directos (Para) de copias (CC). Si una dependencia o la empresa responde con la RME en copia, la RME ya está enterada.
 
 Catálogo de intereses existentes (referencia inicial | inversionista | RME | país | números de notice conocidos):
 ${catalogo}`;
@@ -272,7 +290,7 @@ Reglas de estilo:
 - Trato institucional: "esa Embajada", "ese Consulado", "esa Representación", "esa Secretaría", "esa Dirección General"; la JDE se refiere a sí misma como "esta Jefatura de Unidad".
 - Tono sobrio, preciso y cordial. Oraciones completas, sin viñetas salvo para listas de contactos, documentos o delegaciones.
 - Usa solo datos que aparezcan en el contexto. Si falta un dato necesario (un nombre, una fecha, un contacto), déjalo entre corchetes, p. ej. [nombre del contacto], y anótalo en "para_revisar".
-- Cuando el destinatario es una RME, suele pedirse mantener informada a la JDE, dar seguimiento puntual o registrar en el PIPE cuando aplica; cuando es una dependencia o cámara, se presenta brevemente a la empresa y su proyecto y se pide valorar una reunión, transmitir el interés o difundirlo.
+- Cuando el destinatario es una RME, suele pedirse mantener informada a la JDE, dar seguimiento puntual o registrar en el PDE cuando aplica; cuando es una dependencia o cámara, se presenta brevemente a la empresa y su proyecto y se pide valorar una reunión, transmitir el interés o difundirlo.
 - No incluyas el bloque de iniciales (p. ej. FHG/ADS/JOEA): lo agrega el sistema.
 - Montos: "25 millones de dólares", "1,500 millones de pesos".
 
@@ -290,10 +308,10 @@ export function tipoEcoNombre(id: string) {
 // ======================================================================
 export const EsquemaAnalisis = z.object({
   situacion: z.string().describe("Dos a cuatro frases: dónde está el interés hoy y qué está pendiente."),
-  etapa_sugerida: z.enum(["recibido", "deteccion", "diagnostico", "vinculacion", "facilitacion", "decision", "concretado", "postinversion"]),
+  etapa_sugerida: z.enum(["identificado", "evaluacion", "acompanamiento", "decision", "aterrizado"]),
   estatus_sugerido: z.enum(["activo", "dormido", "descartado"]),
   justificacion: z.string().describe("Por qué esa etapa y estatus, citando la evidencia (número de notice y fecha)."),
-  turno: z.enum(["jde", "rme", "dependencia", "empresa"]).describe("Quién debe mover la siguiente pieza."),
+  turno: z.enum(["jde", "rme", "dependencia", "empresa", "nadie"]).describe("Quién debe mover la siguiente pieza ('nadie' si ya se respondió con la RME en copia y solo hay que esperar)."),
   siguientes_pasos: z
     .array(
       z.object({
@@ -319,7 +337,7 @@ Criterios:
 - Sé concreto y accionable; cita números de notice y fechas.
 - Si lleva más de 120 días sin novedades y ya se preguntó a la RME sin respuesta, considera "dormido"; si hay evidencia de que no prosperará, "descartado".
 - Si la última comunicación es de la RME o de una dependencia y no se ha respondido, el primer paso es responder.
-- Prefiere las acciones que el equipo realmente usa: agradecer y pedir mantener informada a la JDE, preguntar si sigue vigente (compartiendo el formulario AMPIP si se busca ubicación), canalizar a SEDECOs vía DGCP/AMSDE, pedir a la JUCI gestiones federales, solicitar reuniones a dependencias, difundir en cámaras, pedir registro en el PIPE, tocar base por WhatsApp con el agregado.`;
+- Prefiere las acciones que el equipo realmente usa: agradecer y pedir mantener informada a la JDE, preguntar si sigue vigente (compartiendo el formulario AMPIP si se busca ubicación), canalizar a SEDECOs vía DGCP/AMSDE, pedir a la JUCI gestiones federales, solicitar reuniones a dependencias, difundir en cámaras, pedir registro en el PDE, tocar base por WhatsApp con el agregado.`;
 }
 
 // ======================================================================
@@ -337,3 +355,39 @@ export type Briefing = z.infer<typeof EsquemaBriefing>;
 export const SISTEMA_BRIEFING = `${CONTEXTO}
 
 Tu tarea: a partir de la lista de acciones sugeridas por las reglas del CRM y del resumen del portafolio, escribir el plan de trabajo de la semana para el director de atracción de inversiones. Prioriza por impacto (monto, avance, alineación al Plan México) y por urgencia (fechas próximas, contrapartes esperando respuesta, gestiones atoradas). Sé breve y directo.`;
+
+// ======================================================================
+// 5) Resumen ejecutivo de un interés
+// ======================================================================
+export const EsquemaResumen = z.object({
+  resumen: z
+    .string()
+    .describe("Resumen ejecutivo de 3 a 5 frases: quién es la empresa y qué quiere hacer en México (monto, estados, sector), qué se ha hecho (gestiones y reuniones clave, con fechas) y en qué va ahora (siguiente paso o en qué está detenido)."),
+});
+export function sistemaResumen(hoy: string) {
+  return `${CONTEXTO}
+
+Tu tarea: escribir el resumen ejecutivo de un interés de inversión para un alto funcionario que lo leerá en 20 segundos. Hoy es ${hoy}.
+Reglas: español sobrio de la Cancillería; datos concretos (montos, fechas, estados, dependencias); sin viñetas; sin inventar; si algo no se sabe, no lo menciones.`;
+}
+
+// ======================================================================
+// 6) Preguntas libres sobre el CRM
+// ======================================================================
+export const EsquemaSeleccion = z.object({
+  refs: z.array(z.string()).describe("Referencias iniciales EXACTAS del catálogo de los intereses que hacen falta revisar a detalle para responder (máximo 6). Vacío si la pregunta es de totales o del portafolio en general."),
+});
+export const EsquemaRespuesta = z.object({
+  respuesta: z.string().describe("Respuesta directa en español, en párrafos breves o una lista corta. Menciona los intereses por su nombre."),
+  intereses: z.array(z.string()).describe("Referencias iniciales EXACTAS de los intereses mencionados en la respuesta."),
+});
+export function sistemaPregunta(hoy: string) {
+  return `${CONTEXTO}
+
+Tu tarea: responder preguntas del equipo sobre su CRM de intereses de inversión, con base únicamente en los datos que se te dan. Hoy es ${hoy}.
+Reglas:
+- Responde primero lo que se pregunta, con datos concretos (fechas, montos, notices, actores). Si la pregunta es de totales, haz las cuentas con la tabla del portafolio y explica qué incluiste.
+- Distingue intereses en seguimiento (activos, no aterrizados), inversiones aterrizadas que vinieron de un interés reportado, y aterrizadas reportadas directamente (origen "aterrizaje").
+- Si los datos no alcanzan para responder, dilo y sugiere qué revisar.
+- No inventes. No uses markdown complejo: párrafos y, si ayuda, una lista con guiones.`;
+}

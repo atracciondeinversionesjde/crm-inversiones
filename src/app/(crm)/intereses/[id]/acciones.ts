@@ -44,6 +44,9 @@ export async function actualizarDatos(id: string, form: FormData) {
     proxima_fecha: limpiar(form.get("proxima_fecha")),
     proxima_fecha_motivo: limpiar(form.get("proxima_fecha_motivo")),
     notas_internas: limpiar(form.get("notas_internas")),
+    origen_registro: limpiar(form.get("origen_registro")) ?? "interes",
+    monto_aterrizado_usd: numero(form.get("monto_aterrizado_usd")),
+    fecha_aterrizaje: limpiar(form.get("fecha_aterrizaje")),
     updated_by: miembro.id,
   };
   const { error } = await supabase.from("interests").update(cambios).eq("id", id);
@@ -137,6 +140,7 @@ export async function agregarNotice(interestId: string, form: FormData) {
       direccion: limpiar(form.get("direccion")) ?? "entrante",
       remitente: limpiar(form.get("remitente")),
       destinatarios: limpiar(form.get("destinatarios")),
+      cc: limpiar(form.get("cc")),
       asunto: limpiar(form.get("asunto")),
       resumen: limpiar(form.get("resumen")),
       drive_url: limpiar(form.get("drive_url")),
@@ -168,5 +172,62 @@ export async function guardarBorrador(
   const { error } = await supabase.from("drafts").insert({ interest_id: interestId, ...d, created_by: miembro.id });
   if (error) return { error: error.message };
   revalidatePath(`/intereses/${interestId}`);
+  return { ok: true };
+}
+
+// ---------------------------------------------------------------- Personas clave
+export async function guardarPersona(
+  interestId: string,
+  p: { id?: string; nombre: string; organizacion?: string | null; cargo?: string | null; correo?: string | null; telefono?: string | null; notas?: string | null },
+) {
+  const { supabase } = await requiereEditor();
+  if (!p.nombre?.trim()) return { error: "Escribe el nombre." };
+  const fila = {
+    interest_id: interestId,
+    nombre: p.nombre.trim(),
+    organizacion: p.organizacion?.trim() || null,
+    cargo: p.cargo?.trim() || null,
+    correo: p.correo?.trim() || null,
+    telefono: p.telefono?.trim() || null,
+    notas: p.notas?.trim() || null,
+  };
+  const { error } = p.id ? await supabase.from("personas").update(fila).eq("id", p.id) : await supabase.from("personas").insert(fila);
+  if (error) return { error: error.code === "23505" ? "Esa persona ya está registrada en este interés." : error.message };
+  revalidatePath(`/intereses/${interestId}`);
+  return { ok: true };
+}
+
+export async function borrarPersona(id: string, interestId: string) {
+  const { supabase } = await requiereEditor();
+  await supabase.from("personas").delete().eq("id", id);
+  revalidatePath(`/intereses/${interestId}`);
+  return { ok: true };
+}
+
+// ---------------------------------------------------------------- Documentos
+export async function registrarDocumento(interestId: string, d: { path: string; nombre: string; tipo: string; tamano: number; categoria: string }) {
+  const { supabase, miembro } = await requiereEditor();
+  if (!d.path.startsWith(`documentos/${interestId}/`)) return { error: "Ruta no válida." };
+  const { error } = await supabase.from("documentos").insert({ interest_id: interestId, ...d, created_by: miembro.id });
+  if (error) return { error: error.message };
+  revalidatePath(`/intereses/${interestId}`);
+  return { ok: true };
+}
+
+export async function borrarDocumento(id: string, interestId: string) {
+  const { supabase } = await requiereEditor();
+  const { data } = await supabase.from("documentos").select("path, drive_id").eq("id", id).single();
+  await supabase.from("documentos").delete().eq("id", id);
+  if (data?.path && !data.drive_id) await supabase.storage.from("adjuntos").remove([data.path]);
+  revalidatePath(`/intereses/${interestId}`);
+  return { ok: true };
+}
+
+export async function marcarAterrizada(id: string, monto: number | null, fecha: string | null, motivo: string | null) {
+  const { supabase } = await requiereEditor();
+  const { error } = await supabase.rpc("cambiar_etapa", { p_interest: id, p_etapa: "aterrizado", p_estatus: "activo", p_motivo: motivo });
+  if (error) return { error: error.message };
+  await supabase.from("interests").update({ monto_aterrizado_usd: monto, fecha_aterrizaje: fecha }).eq("id", id);
+  revalidatePath(`/intereses/${id}`);
   return { ok: true };
 }

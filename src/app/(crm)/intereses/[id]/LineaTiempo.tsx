@@ -3,7 +3,8 @@ import clsx from "clsx";
 import Link from "next/link";
 import { useState, useTransition } from "react";
 import { diaMX, fechaCorta, fechaHora, hoyISO, ORIGEN_NOMBRE } from "@/lib/formato";
-import { CANAL_NOMBRE, type Notice } from "@/lib/tipos";
+import { CANAL_NOMBRE, TIPO_COMUNICACION, tipoComunicacion, type Notice, type TipoComunicacion } from "@/lib/tipos";
+import type { DocConUrl } from "./Documentos";
 import { agregarNotice, desligarNotice } from "./acciones";
 
 export function LineaTiempo({
@@ -14,18 +15,26 @@ export function LineaTiempo({
 }: {
   interestId: string;
   notices: Notice[];
-  anexos: Record<string, { nombre: string; url: string; tipo: string | null }[]>;
+  anexos: Record<string, DocConUrl[]>;
   puedeEditar: boolean;
 }) {
   const [abierto, setAbierto] = useState<string | null>(null);
   const [form, setForm] = useState(false);
   const [error, setError] = useState<string | null>(null);
   const [pendiente, start] = useTransition();
-  const [filtro, setFiltro] = useState<"todos" | "entrante" | "saliente">("todos");
+  const [ocultos, setOcultos] = useState<Set<TipoComunicacion>>(new Set());
+  const conteo = Object.fromEntries(TIPO_COMUNICACION.map((t) => [t.id, notices.filter((n) => tipoComunicacion(n) === t.id).length])) as Record<TipoComunicacion, number>;
+  const alternar = (t: TipoComunicacion) =>
+    setOcultos((s) => {
+      const n = new Set(s);
+      if (n.has(t)) n.delete(t);
+      else n.add(t);
+      return n;
+    });
 
   const [orden, setOrden] = useState<"evento" | "registro">("evento");
   const visibles = notices
-    .filter((n) => filtro === "todos" || n.direccion === filtro)
+    .filter((n) => !ocultos.has(tipoComunicacion(n)))
     .sort((a, b) =>
       orden === "registro"
         ? b.created_at.localeCompare(a.created_at)
@@ -45,12 +54,21 @@ export function LineaTiempo({
             </select>
           </p>
         </div>
-        <div className="ml-auto flex gap-1">
-          {(["todos", "entrante", "saliente"] as const).map((f) => (
-            <button key={f} className={clsx("btn btn-sm", filtro === f && "!bg-surface-2 !border-ink-3")} onClick={() => setFiltro(f)}>
-              {f === "todos" ? "Todos" : f === "entrante" ? "Recibidos" : "Enviados (ECO)"}
-            </button>
+        <div className="w-full flex flex-wrap gap-1.5 items-center" role="group" aria-label="Tipos de comunicación">
+          <span className="text-[12px] text-ink-3 mr-0.5">Mostrar:</span>
+          {TIPO_COMUNICACION.filter((t) => conteo[t.id] > 0).map((t) => (
+            <label
+              key={t.id}
+              title={t.ayuda}
+              className={clsx("chip cursor-pointer select-none !text-[12px]", !ocultos.has(t.id) ? "!bg-accent-soft !text-accent" : "line-through opacity-60")}
+            >
+              <input type="checkbox" className="sr-only" checked={!ocultos.has(t.id)} onChange={() => alternar(t.id)} />
+              {!ocultos.has(t.id) ? "✓" : "○"} {t.nombre} ({conteo[t.id]})
+            </label>
           ))}
+          {ocultos.size > 0 && (
+            <button className="text-[12px] text-accent hover:underline" onClick={() => setOcultos(new Set())}>Ver todos</button>
+          )}
         </div>
         {puedeEditar && (
           <div className="flex gap-1 w-full sm:w-auto">
@@ -103,6 +121,10 @@ export function LineaTiempo({
             <input name="destinatarios" className="input" placeholder="JDE · DGCP, AMSDE" />
           </div>
           <div className="sm:col-span-2">
+            <label className="label">En copia (CC)</label>
+            <input name="cc" className="input" placeholder="Consulmex Brownsville, SSAN" />
+          </div>
+          <div className="sm:col-span-2">
             <label className="label">Resumen / novedades</label>
             <textarea name="resumen" className="textarea" rows={3} />
           </div>
@@ -126,8 +148,10 @@ export function LineaTiempo({
         {visibles.map((n, k) => {
           const sale = n.direccion === "saliente";
           const desfase = n.fecha && n.origen !== "importacion" ? Math.round((Date.parse(diaMX(n.created_at)) - Date.parse(n.fecha)) / 86400000) : 0;
-          const enlace = n.drive_url;
-          const archivos = anexos[n.id] ?? [];
+          const docsNotice = anexos[n.id] ?? [];
+          const pdfNotice = docsNotice.find((d) => d.categoria === "notice");
+          const enlace = pdfNotice?.url ?? n.drive_url;
+          const archivos = docsNotice.filter((d) => d.categoria !== "notice");
           const largo = (n.resumen ?? "").length > 280;
           return (
             <li key={n.id} className="relative pl-6 pb-4">
@@ -145,6 +169,7 @@ export function LineaTiempo({
                 {n.canal !== "oficio" && <span className="chip">{CANAL_NOMBRE[n.canal]}</span>}
                 <span className="text-[12px] text-ink-2">
                   {n.remitente ?? "?"} → {n.destinatarios ?? "?"}
+                  {n.cc && <span className="text-ink-3"> · CC: {n.cc}</span>}
                 </span>
               </div>
               <div className="text-[11.5px] text-ink-3" title={`Registrado en el CRM el ${fechaHora(n.created_at)}`}>
@@ -170,11 +195,11 @@ export function LineaTiempo({
                 )}
                 {enlace && (
                   <a href={enlace} target="_blank" rel="noreferrer" className="text-accent hover:underline">
-                    Abrir documento
+                    {pdfNotice?.copia ? "Abrir notice" : "Abrir notice (Drive)"}
                   </a>
                 )}
                 {archivos.map((f, k) => (
-                  <a key={k} href={f.url} target="_blank" rel="noreferrer" className="chip !text-[11.5px] hover:underline" title={f.nombre}>
+                  <a key={k} href={f.url ?? undefined} target="_blank" rel="noreferrer" className="chip !text-[11.5px] hover:underline" title={f.nombre}>
                     {f.tipo === "application/pdf" ? "📄" : f.tipo?.startsWith("image/") ? "🖼" : f.tipo === "message/rfc822" ? "✉" : "📎"} {f.nombre.length > 40 ? f.nombre.slice(0, 37) + "…" : f.nombre}
                   </a>
                 ))}

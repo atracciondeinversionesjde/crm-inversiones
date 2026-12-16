@@ -12,6 +12,7 @@ export type NoticeAplicar = {
   direccion: string;
   remitente: string | null;
   destinatarios: string | null;
+  cc?: string | null;
   asunto: string | null;
   resumen: string;
   refs: string[];
@@ -46,6 +47,7 @@ export type Aplicacion = {
   gestiones: { actor: string; descripcion: string; estatus: string }[];
   archivos: ArchivoAplicar[];
   anexosDe?: number | null; // índice en `notices` al que se ligan los archivos
+  personas?: { nombre: string; organizacion: string | null; cargo: string | null; correo: string | null; telefono: string | null }[];
   origen: "texto" | "pdf" | "imagen" | "correo";
 };
 
@@ -68,7 +70,9 @@ export type Resumen = {
   anexos: number;
   camposActualizados: string[];
   etapa: { de: Etapa; a: Etapa } | null;
+  etapaSugerida: Etapa | null; // sugerencia que no se aplicó sola (p. ej. "aterrizado")
   reactivado: boolean;
+  personas: number;
   tareas: number;
   gestiones: number;
 };
@@ -196,6 +200,7 @@ export async function aplicarAlCRM(sb: SupabaseClient, a: Aplicacion, o: Opcione
           direccion: n.direccion,
           remitente: n.remitente,
           destinatarios: n.destinatarios,
+          cc: n.cc ?? null,
           asunto: n.asunto,
           resumen: n.resumen,
           refs: n.refs,
@@ -213,34 +218,48 @@ export async function aplicarAlCRM(sb: SupabaseClient, a: Aplicacion, o: Opcione
     await sb.from("notice_interests").upsert({ notice_id: noticeId, interest_id: interestId }, { onConflict: "notice_id,interest_id", ignoreDuplicates: true });
   }
 
-  // ---------------- 4) Anexos
+  // ---------------- 4) Anexos (documentos ligados al notice y al interés)
   let anexos = 0;
   if (a.archivos.length) {
     const destinoIdx =
       a.anexosDe != null && idsPorIndice[a.anexosDe] ? a.anexosDe : idsPorIndice.findLastIndex((x) => x != null);
     const noticeAnexos = destinoIdx >= 0 ? idsPorIndice[destinoIdx] : null;
-    if (noticeAnexos) {
-      const { data: previos } = await sb.from("notice_files").select("path").eq("notice_id", noticeAnexos);
-      const ya = new Set((previos ?? []).map((p) => p.path));
-      const filas = a.archivos.filter((f) => !ya.has(f.path)).map((f) => ({ notice_id: noticeAnexos, path: f.path, nombre: f.nombre, tipo: f.tipo, tamano: f.tamano ?? null }));
-      if (filas.length) {
-        const { error } = await sb.from("notice_files").insert(filas);
-        if (error) throw new ErrorAplicar(error.message);
-        anexos = filas.length;
-      }
+    const { data: previos } = await sb.from("documentos").select("path").eq("interest_id", interestId).not("path", "is", null);
+    const ya = new Set((previos ?? []).map((p) => p.path));
+    const filas = a.archivos
+      .filter((f) => !ya.has(f.path))
+      .map((f) => ({
+        interest_id: interestId,
+        notice_id: noticeAnexos,
+        categoria: /^correo-original\.eml$/i.test(f.nombre) ? "correo" : /ficha/i.test(f.nombre) ? "ficha" : "anexo",
+        nombre: f.nombre,
+        path: f.path,
+        tipo: f.tipo,
+        tamano: f.tamano ?? null,
+        created_by: o.memberId,
+      }));
+    if (filas.length) {
+      const { error } = await sb.from("documentos").insert(filas);
+      if (error) throw new ErrorAplicar(error.message);
+      anexos = filas.length;
     }
   }
 
   // ---------------- 5) Etapa y estatus
   let etapa: Resumen["etapa"] = null;
   let reactivado = false;
-  const etapaActual = (actual?.etapa as Etapa | undefined) ?? (creado ? "recibido" : undefined);
+  const etapaActual = (actual?.etapa as Etapa | undefined) ?? (creado ? "identificado" : undefined);
+  let etapaSugerida: Etapa | null = null;
   const estatusActual = (actual?.estatus as Estatus | undefined) ?? "activo";
   let nuevaEtapa: Etapa | null = null;
   let nuevoEstatus: Estatus | null = null;
   if (a.etapa) {
     if (o.soloAvanzar) {
-      if (etapaActual && ETAPA_ORDEN[a.etapa.etapa] > ETAPA_ORDEN[etapaActual]) nuevaEtapa = a.etapa.etapa;
+      if (etapaActual && ETAPA_ORDEN[a.etapa.etapa] > ETAPA_ORDEN[etapaActual]) {
+        // "Aterrizada" nunca se marca sola: afecta el monto aterrizado y lo confirma una persona
+        if (a.etapa.etapa === "aterrizado") etapaSugerida = "aterrizado";
+        else nuevaEtapa = a.etapa.etapa;
+      }
     } else {
       nuevaEtapa = a.etapa.etapa;
       nuevoEstatus = a.etapa.estatus;
@@ -291,6 +310,20 @@ export async function aplicarAlCRM(sb: SupabaseClient, a: Aplicacion, o: Opcione
     }
   }
 
+  // ---------------- 7) Personas clave del interés (sin duplicar)
+  let personas = 0;
+  if (a.personas?.length) {
+    const { data: prev } = await sb.from("personas").select("nombre").eq("interest_id", interestId);
+    const ya = new Set((prev ?? []).map((p) => p.nombre.trim().toLowerCase()));
+    const fuente = idsPorIndice.findLast((x) => x != null) ?? null;
+    const nuevas = a.personas.filter((p) => p.nombre.trim() && !ya.has(p.nombre.trim().toLowerCase()));
+    const unicas = [...new Map(nuevas.map((p) => [p.nombre.trim().toLowerCase(), p])).values()];
+    if (unicas.length) {
+      await sb.from("personas").insert(unicas.map((p) => ({ interest_id: interestId, ...p, nombre: p.nombre.trim(), fuente_notice_id: fuente })));
+      personas = unicas.length;
+    }
+  }
+
   const { data: fin } = await sb.from("interests").select("nombre").eq("id", interestId).single();
   return {
     interestId,
@@ -301,7 +334,9 @@ export async function aplicarAlCRM(sb: SupabaseClient, a: Aplicacion, o: Opcione
     anexos,
     camposActualizados,
     etapa,
+    etapaSugerida,
     reactivado,
+    personas,
     tareas,
     gestiones,
   };

@@ -20,6 +20,8 @@ export async function aplicarCaptura(a: Aplicacion): Promise<{ ok: true; interes
       .from("inbox_items")
       .update({ estatus: "procesado", interest_id: r.interestId, processed_at: new Date().toISOString(), resultado: r })
       .eq("id", inboxId);
+    const { intentarResumen } = await import("@/lib/resumen");
+    await intentarResumen(supabase, r.interestId);
     revalidatePath("/", "layout");
     return { ok: true, interestId: r.interestId };
   } catch (e) {

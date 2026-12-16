@@ -1,6 +1,7 @@
 import { after, NextResponse } from "next/server";
 import PostalMime from "postal-mime";
 import { procesarCorreoAutomatico, type ArchivoCaptura } from "@/lib/captura";
+import { alimentarDirectorio } from "@/lib/directorio";
 import { supabaseAdmin } from "@/lib/supabase/admin";
 
 /**
@@ -97,6 +98,8 @@ export async function POST(req: Request) {
       .join("\n")
       .slice(0, 180000);
 
+    // Los encabezados del correo (De, Para, CC) alimentan el directorio de contactos
+    await alimentarDirectorio(sb, texto).catch(() => 0);
     try {
       const r = await procesarCorreoAutomatico(sb, { texto, archivos, memberId: permitido.member_id, remitente });
       console.log(r.aplicado ? `Correo aplicado a ${r.resumen.nombre}` : `Correo a revisión: ${r.razon}`);

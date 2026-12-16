@@ -31,14 +31,16 @@ export function Datos({
         <dl className="mt-2 grid grid-cols-[140px_1fr] gap-x-3 gap-y-1.5 text-[13px]">
           <dt className="text-ink-3">Tipo de inversionista</dt><dd>{i.tipo_inversionista ?? "—"}</dd>
           <dt className="text-ink-3">Tipo de inversión</dt><dd>{i.tipos_inversion.join(", ") || "—"}</dd>
-          <dt className="text-ink-3">Monto</dt><dd>{mdd(i.monto_usd, "Sin estimar")}</dd>
+          <dt className="text-ink-3">Origen</dt><dd>{i.origen_registro === "aterrizaje" ? "Reportada directamente como inversión aterrizada" : "Interés de inversión reportado por la RME"}</dd>
+          <dt className="text-ink-3">Monto estimado</dt><dd>{mdd(i.monto_usd, "Sin estimar")}</dd>
+          {(i.etapa === "aterrizado" || i.monto_aterrizado_usd) && (<><dt className="text-ink-3">Monto aterrizado</dt><dd>{mdd(i.monto_aterrizado_usd, "Por confirmar")}{i.fecha_aterrizaje ? ` · ${i.fecha_aterrizaje.split("-").reverse().join("/")}` : ""}</dd></>)}
           <dt className="text-ink-3">Empleos</dt><dd>{i.empleos ?? "—"}</dd>
           <dt className="text-ink-3">Estados de interés</dt><dd>{i.estados_destino.join(", ") || "—"}</dd>
           <dt className="text-ink-3">Responsable</dt><dd>{i.responsable_iniciales ?? "—"}</dd>
           <dt className="text-ink-3">Necesidades</dt><dd className="whitespace-pre-line">{i.necesidades ?? "—"}</dd>
           <dt className="text-ink-3">Descripción</dt><dd className="whitespace-pre-line text-ink-2">{i.descripcion ?? "—"}</dd>
           <dt className="text-ink-3">Notas internas</dt><dd className="whitespace-pre-line">{i.notas_internas ?? "—"}</dd>
-          {i.pipeable && (<><dt className="text-ink-3">PIPE</dt><dd>{i.pipeable}</dd></>)}
+          {i.pipeable && (<><dt className="text-ink-3">Nota PDE</dt><dd>{i.pipeable}</dd></>)}
         </dl>
       </section>
     );
@@ -73,6 +75,15 @@ export function Datos({
         <Campo n="tipo_inversionista" l="Tipo de inversionista" v={i.tipo_inversionista} />
         <Campo n="tipos_inversion" l="Tipo de inversión" v={i.tipos_inversion.join(", ")} ph="Nueva inversión, Expansión…" />
         <Campo n="monto_usd" l="Monto estimado (USD)" v={i.monto_usd} ph="25000000" />
+        <Campo n="monto_aterrizado_usd" l="Monto aterrizado (USD)" v={i.monto_aterrizado_usd} ph="Solo si ya aterrizó" />
+        <Campo n="fecha_aterrizaje" l="Fecha de aterrizaje" v={i.fecha_aterrizaje} t="date" />
+        <div>
+          <label className="label">Origen del registro</label>
+          <select name="origen_registro" className="select" defaultValue={i.origen_registro}>
+            <option value="interes">Interés reportado por la RME</option>
+            <option value="aterrizaje">Reportada directamente como aterrizada</option>
+          </select>
+        </div>
         <Campo n="empleos" l="Empleos" v={i.empleos} t="number" />
         <Campo n="estados_destino" l="Estados de interés" v={i.estados_destino.join(", ")} ph="Tamaulipas, Guanajuato" />
         <div>
@@ -83,7 +94,7 @@ export function Datos({
           </select>
         </div>
         <div>
-          <label className="label">Registro PIPE</label>
+          <label className="label">Registro en el PDE</label>
           <select name="pipe_registro" className="select" defaultValue={i.pipe_registro}>
             <option value="no_registrado">No registrado</option>
             <option value="aprobado">Aprobado</option>

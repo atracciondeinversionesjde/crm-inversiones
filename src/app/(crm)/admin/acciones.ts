@@ -72,3 +72,36 @@ export async function actualizarCC(region: string, cc: string) {
   const { error } = await supabase.from("cc_rules").update({ cc: lista }).eq("region", region);
   return error ? { error: error.message } : ok();
 }
+
+// ---------------------------------------------------------------- Contactos (varios por organización)
+export async function guardarContacto(c: { id?: string; actor_id: string; nombre: string; puesto?: string; correo?: string; telefono?: string; notas?: string }) {
+  const { supabase } = await requiereAdmin();
+  if (!c.nombre?.trim()) return { error: "Escribe el nombre." };
+  const fila = {
+    actor_id: c.actor_id,
+    nombre: c.nombre.trim(),
+    puesto: c.puesto?.trim() || null,
+    correo: c.correo?.trim().toLowerCase() || null,
+    telefono: c.telefono?.trim() || null,
+    notas: c.notas?.trim() || null,
+  };
+  const { error } = c.id ? await supabase.from("contactos").update(fila).eq("id", c.id) : await supabase.from("contactos").insert(fila);
+  if (error) return { error: error.code === "23505" ? "Ese correo ya está en el directorio." : error.message };
+  return ok();
+}
+
+export async function borrarContacto(id: string) {
+  const { supabase } = await requiereAdmin();
+  const { error } = await supabase.from("contactos").delete().eq("id", id);
+  return error ? { error: error.message } : ok();
+}
+
+// ---------------------------------------------------------------- Pesos de la prioridad
+export async function guardarPesos(pesos: Record<string, number>) {
+  const { supabase, miembro } = await requiereAdmin();
+  const limpio = Object.fromEntries(Object.entries(pesos).filter(([, v]) => typeof v === "number" && isFinite(v)));
+  const { error } = await supabase.from("ajustes").upsert({ clave: "pesos_prioridad", valor: limpio, updated_at: new Date().toISOString(), updated_by: miembro.id });
+  if (error) return { error: error.message };
+  revalidatePath("/", "layout");
+  return { ok: true as const };
+}

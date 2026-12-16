@@ -17,6 +17,7 @@ export async function cargarExpediente(supabase: SupabaseClient, id: string): Pr
   const { data: i } = await supabase.from("interest_summary").select("*").eq("id", id).maybeSingle<InterestSummary>();
   if (!i) return null;
   i.monto_usd = i.monto_usd == null ? null : Number(i.monto_usd);
+  i.monto_aterrizado_usd = i.monto_aterrizado_usd == null ? null : Number(i.monto_aterrizado_usd);
   const [{ data: rel }, { data: gestiones }, { data: tareas }, { data: rme }] = await Promise.all([
     supabase.from("notice_interests").select("notices(*)").eq("interest_id", id),
     supabase.from("gestiones").select("*").eq("interest_id", id),
@@ -70,7 +71,9 @@ export function textoExpediente(exp: Expediente): string {
   l.push(`Tipo de inversionista: ${i.tipo_inversionista ?? "—"} · Tipo de inversión: ${i.tipos_inversion.join(", ") || "—"}`);
   l.push(`Monto estimado: ${mdd(i.monto_usd, "sin estimar")} · Empleos: ${i.empleos ?? "—"} · Estados de interés: ${i.estados_destino.join(", ") || "—"}`);
   l.push(`Etapa actual: ${ETAPA_NOMBRE[i.etapa]} · Estatus: ${i.estatus}${i.motivo_cierre ? ` (${i.motivo_cierre})` : ""}`);
-  l.push(`Prioridad manual: ${i.prioridad_manual ?? "—"} · Alineado a Plan México: ${i.plan_mexico ? "sí" : "no"} · Registro PIPE: ${i.pipe_registro}`);
+  if (i.origen_registro === "aterrizaje") l.push("Origen: inversión reportada directamente como aterrizada (sin interés previo registrado).");
+  if (i.monto_aterrizado_usd) l.push(`Monto aterrizado: ${mdd(i.monto_aterrizado_usd)}${i.fecha_aterrizaje ? ` (${fechaCorta(i.fecha_aterrizaje)})` : ""}`);
+  l.push(`Prioridad manual: ${i.prioridad_manual ?? "—"} · Alineado a Plan México: ${i.plan_mexico ? "sí" : "no"} · Registro en el PDE: ${i.pipe_registro}`);
   l.push(`Días sin novedades: ${i.dias_sin_novedad ?? "—"} · Próxima fecha: ${i.proxima_fecha ? `${fechaCorta(i.proxima_fecha)} (${i.proxima_fecha_motivo ?? ""})` : "—"}`);
   if (i.descripcion_corta) l.push(`\nDescripción estratégica: ${i.descripcion_corta}`);
   if (i.descripcion) l.push(`Descripción: ${i.descripcion}`);
@@ -81,7 +84,7 @@ export function textoExpediente(exp: Expediente): string {
   for (const n of exp.notices) {
     const dir = n.direccion === "saliente" ? "ENVIADO por la JDE" : n.direccion === "interno" ? "NOTA INTERNA" : "RECIBIDO";
     const reg = n.origen !== "importacion" && n.created_at && n.created_at.slice(0, 10) !== n.fecha ? ` (registrado en el CRM el ${fechaCorta(n.created_at)})` : "";
-    l.push(`- ${n.numero} | ${fechaCorta(n.fecha)}${reg} | ${dir} | ${n.canal} | ${n.remitente ?? "?"} → ${n.destinatarios ?? "?"}`);
+    l.push(`- ${n.numero} | ${fechaCorta(n.fecha)}${reg} | ${dir} | ${n.canal} | ${n.remitente ?? "?"} → ${n.destinatarios ?? "?"}${n.cc ? ` | CC: ${n.cc}` : ""}`);
     if (n.asunto) l.push(`  Asunto: ${n.asunto}`);
     if (n.resumen) l.push(`  ${n.resumen.replace(/\s+/g, " ").trim()}`);
   }

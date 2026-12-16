@@ -12,15 +12,21 @@ Herramienta de seguimiento de intereses de inversión extranjera de la Direcció
 | **Ficha del interés** | Línea de tiempo de todos los notices de ida y vuelta (con enlace al PDF), etapas con historial y motivo de cada cambio, gestiones de vinculación con días de espera, tareas, datos editables, **análisis con IA** (etapa sugerida y siguientes pasos) y **redacción de borradores ECO** con el estilo del equipo. |
 | **Capturar** | Pegar un correo o describir una llamada, subir el PDF del notice con anexos o capturas de WhatsApp. Claude extrae la información, identifica si es un interés nuevo o existente (por la línea "Ref.:", los números de notice y el nombre de la empresa) y propone etapa, tareas y gestiones. **Nada se guarda sin la confirmación de una persona.** |
 | **Notices** | Bitácora completa de comunicaciones con búsqueda y filtros. |
+| **Preguntar al CRM** | Caja en la barra superior: preguntas libres ("¿qué ha pasado con VinFast?", "¿cuánto hemos aterrizado?"). La IA revisa el portafolio y los expedientes relevantes. |
 | **Administración** | Correos autorizados (varios por persona: institucional y personal), roles, directorio de actores (RMEs, dependencias, SEDECOs, cámaras) y reglas de copias por región. |
 
-### Etapas
+### Investor journey (5 etapas)
 
-0 Recibido · 1 Detección · 2 Diagnóstico · 3 Vinculación · 4 Facilitación · 5 Decisión · 6 Concretado · 7 Postinversión. El **estatus** es independiente de la etapa: Activo, Dormido o Descartado (con motivo). Los criterios de cada etapa están en `src/lib/tipos.ts`.
+1 Identificado · 2 En evaluación · 3 En acompañamiento · 4 Por decidir · 5 Aterrizada. Al pasar el cursor por cada eslabón se ve su definición, cuándo aplica y cuándo avanza solo. El **estatus** es independiente de la etapa: Activo, Dormido o Descartado (con motivo). Definiciones en `src/lib/tipos.ts`.
+
+- **Avance automático**: con cada correo o captura, el interés avanza (nunca retrocede) a *En evaluación* cuando la empresa plantea necesidades concretas y a *En acompañamiento* cuando hay gestiones con otros actores o reuniones. *Por decidir* lo sugiere la IA. *Aterrizada* nunca se marca sola: el CRM muestra la sugerencia y una persona confirma monto y fecha.
+- **Origen del registro**: *interés reportado* por una RME, o *inversión reportada directamente como aterrizada* (sin interés previo). El tablero permite ver todo, solo intereses en seguimiento, todas las aterrizadas, las aterrizadas que vinieron de un interés y las reportadas directamente, además de filtrar por registro en el PDE (Plan de Diplomacia Económica, antes PIPE).
 
 ### Prioridad calculada y reglas
 
-Están en `src/lib/reglas.ts` y son explicables: al pasar el cursor por el puntaje en la ficha se ve de dónde sale cada punto (monto, prioridad manual, etapa, Plan México, turno, fechas próximas, tareas vencidas, ritmo de novedades). Los umbrales (`UMBRALES`) se ajustan en ese archivo.
+La prioridad suma puntos por monto, prioridad manual, etapa, Plan México, registro en el PDE, turno (si la última comunicación espera respuesta de la JDE), fechas próximas, tareas vencidas y ritmo de novedades. **Los pesos se editan en Administración → Prioridad**. En la ficha, al pasar el cursor por el puntaje, se ve el desglose. Reglas en `src/lib/reglas.ts`.
+
+- **Turno y copias (CC)**: si una dependencia o la empresa responde con la RME en copia, el CRM entiende que la RME ya está enterada y no pide a la JDE un notice para notificarle.
 
 ## Arquitectura
 
@@ -74,6 +80,18 @@ Los correos de acceso locales se ven en http://127.0.0.1:54324.
    - En *Authentication → SMTP*: configurar un SMTP propio (Gmail con contraseña de aplicación, Resend, etc.). El SMTP de prueba de Supabase solo envía a miembros del equipo de la organización.
 2. **Render**: *New → Blueprint* con este repositorio (usa `render.yaml`) y definir las variables de `.env.example`: `NEXT_PUBLIC_SUPABASE_URL`, `NEXT_PUBLIC_SUPABASE_ANON_KEY`, `SUPABASE_SERVICE_ROLE_KEY`, `ANTHROPIC_API_KEY` y, para la Fase 2, `CORREO_ENTRANTE_TOKEN`.
 3. **Correo entrante**: en el Gmail del CRM, crear un proyecto en script.google.com con `scripts/gmail-a-crm.gs`, guardar la propiedad `TOKEN` (= `CORREO_ENTRANTE_TOKEN`) y ejecutar `instalar()` una vez. (Alternativa: cualquier servicio de correo entrante con formato JSON de Postmark.)
+
+## Documentos de Google Drive
+
+Las fichas, los PDF de los notices, las cartas de alto impacto y los archivos de las carpetas de cada interés se copian al almacenamiento del CRM con `scripts/drive-a-crm.gs` (Google Apps Script que se instala **una vez** en la cuenta dueña de los archivos, con la propiedad `TOKEN` = `CORREO_ENTRANTE_TOKEN`; ejecutar `instalar()`). Corre por tandas hasta terminar. Al copiar cada PDF, el CRM guarda su texto (para el buscador) y agrega al directorio los contactos que aparecen en los encabezados (De, Para, CC). Mientras un documento no tiene copia, el CRM lo abre desde Drive.
+
+## Actualizar desde una versión nueva del Excel
+
+```bash
+python3 -I scripts/fusionar_excel.py data-privada/v2/excel.json data-privada/respaldos PREFIJO > fusion.sql
+```
+
+Respeta lo registrado solo en el CRM y deja un reporte en `reporte_fusion.json`.
 
 ## Transferencia a otra persona
 

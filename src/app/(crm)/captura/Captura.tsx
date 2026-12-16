@@ -28,6 +28,7 @@ type Ext = {
   gestiones: { actor: string; descripcion: string; estatus: string }[];
   notas: string | null;
   es_tema_inversion?: boolean;
+  personas?: { nombre: string; organizacion: string | null; cargo: string | null; correo: string | null; telefono: string | null }[];
   anexos_de_notice?: number | null;
 };
 type Pendiente = { id: string; origen: string; texto: string | null; archivos: { path: string; nombre: string; tipo: string }[]; extraccion: (Ext & { candidatos: Candidato[]; existentes: Existente[] }) | null; created_at: string; remitente_correo: string | null; estatus?: string; error?: string | null; automatico?: boolean; resultado?: { razon?: string } | null };
@@ -38,7 +39,7 @@ type Reciente = {
   interest_id: string | null;
   resultado: {
     nombre?: string; creado?: boolean; noticesNuevos?: string[]; noticesYaExistian?: string[]; anexos?: number;
-    camposActualizados?: string[]; etapa?: { de: Etapa; a: Etapa } | null; reactivado?: boolean; tareas?: number; gestiones?: number; tambien_menciona?: string[];
+    camposActualizados?: string[]; etapa?: { de: Etapa; a: Etapa } | null; etapaSugerida?: Etapa | null; reactivado?: boolean; personas?: number; tareas?: number; gestiones?: number; tambien_menciona?: string[];
   } | null;
 };
 
@@ -208,8 +209,9 @@ export function Captura({ intereses, bandeja, recientes, interesInicial }: { int
               x.creado ? "Interés nuevo" : null,
               x.noticesNuevos?.length ? `${x.noticesNuevos.length} notice(s) nuevo(s): ${x.noticesNuevos.join(", ")}` : null,
               x.anexos ? `${x.anexos} anexo(s)` : null,
-              x.etapa ? `etapa ${ETAPA_NOMBRE[x.etapa.de]} → ${ETAPA_NOMBRE[x.etapa.a]}` : null,
+              x.etapa ? `etapa ${ETAPA_NOMBRE[x.etapa.de] ?? x.etapa.de} → ${ETAPA_NOMBRE[x.etapa.a] ?? x.etapa.a}` : null,
               x.reactivado ? "reactivado" : null,
+              x.personas ? `${x.personas} persona(s) clave` : null,
               x.camposActualizados?.length ? `datos: ${x.camposActualizados.join(", ")}` : null,
               x.tareas ? `${x.tareas} tarea(s)` : null,
               x.gestiones ? `${x.gestiones} gestión(es)` : null,
@@ -220,6 +222,9 @@ export function Captura({ intereses, bandeja, recientes, interesInicial }: { int
                 {r.interest_id ? <a href={`/intereses/${r.interest_id}`} className="font-semibold hover:underline">{x.nombre ?? "Interés"}</a> : <b>{x.nombre}</b>}
                 <div className="text-[12px] text-ink-3">{fechaCorta(r.created_at)}{r.remitente_correo && ` · de ${r.remitente_correo}`}</div>
                 <div className="text-[12px] text-ink-2">{partes.join(" · ")}</div>
+                {x.etapaSugerida === "aterrizado" && (
+                  <div className="text-[12px] text-good font-semibold">El correo indica que la inversión se concretó: confírmalo en la ficha.</div>
+                )}
                 {x.tambien_menciona && x.tambien_menciona.length > 0 && (
                   <div className="text-[12px] text-warn">También menciona: {x.tambien_menciona.join(", ")}. Captúralos por separado si son intereses distintos.</div>
                 )}
@@ -254,7 +259,7 @@ function Revision({
     }),
   );
   const [aplicarEtapa, setAplicarEtapa] = useState(!!ext.etapa_sugerida);
-  const [etapa, setEtapa] = useState<Etapa>(ext.etapa_sugerida ?? "recibido");
+  const [etapa, setEtapa] = useState<Etapa>(ext.etapa_sugerida ?? "identificado");
   const [estatus, setEstatus] = useState<Estatus>(ext.estatus_sugerido ?? "activo");
   const [tareas, setTareas] = useState(ext.tareas_sugeridas.map((t) => ({ titulo: t.titulo, incluir: true })));
   const [gestiones, setGestiones] = useState(ext.gestiones.map((g) => ({ ...g, incluir: true })));
@@ -278,6 +283,7 @@ function Revision({
         gestiones: gestiones.filter((g) => g.incluir).map((g) => ({ actor: g.actor, descripcion: g.descripcion, estatus: g.estatus })),
         archivos,
         anexosDe: ext.anexos_de_notice ?? null,
+        personas: ext.personas ?? [],
       });
       if ("error" in r) setError(r.error);
       else onListo(r.interestId);

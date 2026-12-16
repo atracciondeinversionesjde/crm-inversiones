@@ -1,17 +1,20 @@
 "use client";
 import Link from "next/link";
 import { useMemo, useState } from "react";
-import { EstatusChip, EtapaChip, PrioridadChip, SaludChip, TurnoChip } from "@/components/Chips";
+import { EstatusChip, EtapaChip, OrigenChip, PrioridadChip, SaludChip, TurnoChip } from "@/components/Chips";
 import { fechaCorta, mdd } from "@/lib/formato";
-import { puntaje, salud, turno } from "@/lib/reglas";
+import { puntaje, salud, turno, type Pesos } from "@/lib/reglas";
+import { enPDE, enUniverso, montoDe, UNIVERSOS, type FiltroPDE, type Universo } from "@/lib/universo";
 import { ETAPA_ORDEN, ETAPAS, PRIORIDAD_NOMBRE, type InterestSummary } from "@/lib/tipos";
 
 type Orden = "puntaje" | "monto" | "dias" | "nombre" | "etapa" | "fecha";
 
-export function ListaIntereses({ intereses, inicial }: { intereses: InterestSummary[]; inicial: Record<string, string> }) {
+export function ListaIntereses({ intereses, inicial, pesos }: { intereses: InterestSummary[]; inicial: Record<string, string>; pesos: Pesos }) {
+  const [universo, setUniverso] = useState<Universo>((inicial.universo as Universo) || "todo");
+  const [pde, setPde] = useState<FiltroPDE>((inicial.pde as FiltroPDE) || "");
   const [texto, setTexto] = useState(inicial.q ?? "");
   const [etapa, setEtapa] = useState(inicial.etapa ?? "");
-  const [estatus, setEstatus] = useState(inicial.estatus ?? (inicial.etapa === "concretado" ? "" : "activo"));
+  const [estatus, setEstatus] = useState(inicial.estatus ?? "");
   const [prioridad, setPrioridad] = useState(inicial.prioridad ?? "");
   const [sector, setSector] = useState(inicial.sector ?? "");
   const [rme, setRme] = useState(inicial.rme ?? "");
@@ -29,6 +32,7 @@ export function ListaIntereses({ intereses, inicial }: { intereses: InterestSumm
     const t = texto.trim().toLowerCase();
     const xs = intereses
       .filter((i) => {
+        if (!enUniverso(i, universo) || !enPDE(i, pde)) return false;
         if (etapa && i.etapa !== etapa) return false;
         if (estatus && i.estatus !== estatus) return false;
         if (prioridad && i.prioridad_manual !== prioridad) return false;
@@ -44,25 +48,25 @@ export function ListaIntereses({ intereses, inicial }: { intereses: InterestSumm
         }
         return true;
       })
-      .map((i) => ({ i, p: puntaje(i).total }));
+      .map((i) => ({ i, p: puntaje(i, pesos).total }));
     const cmp: Record<Orden, (a: (typeof xs)[0], b: (typeof xs)[0]) => number> = {
       puntaje: (a, b) => b.p - a.p,
-      monto: (a, b) => (b.i.monto_usd ?? 0) - (a.i.monto_usd ?? 0),
+      monto: (a, b) => montoDe(b.i) - montoDe(a.i),
       dias: (a, b) => (b.i.dias_sin_novedad ?? 0) - (a.i.dias_sin_novedad ?? 0),
       nombre: (a, b) => a.i.nombre.localeCompare(b.i.nombre, "es"),
       etapa: (a, b) => ETAPA_ORDEN[b.i.etapa] - ETAPA_ORDEN[a.i.etapa],
       fecha: (a, b) => (b.i.fecha_inicio ?? "").localeCompare(a.i.fecha_inicio ?? ""),
     };
     return xs.sort(cmp[orden]);
-  }, [intereses, texto, etapa, estatus, prioridad, sector, rme, turnoF, saludF, orden]);
+  }, [intereses, texto, etapa, estatus, prioridad, sector, rme, turnoF, saludF, orden, universo, pde, pesos]);
 
-  const total = filas.reduce((s, f) => s + (f.i.monto_usd ?? 0), 0);
+  const total = filas.reduce((s, f) => s + montoDe(f.i), 0);
 
   function exportar() {
-    const cab = ["Referencia", "Inversionista", "Fecha", "RME", "País", "Sector", "Etapa", "Estatus", "Prioridad", "Puntaje", "Monto USD", "Días sin novedad", "Último notice", "Descripción"];
+    const cab = ["Referencia", "Inversionista", "Origen", "Fecha", "RME", "País", "Sector", "Etapa", "Estatus", "Prioridad", "Puntaje", "Monto estimado USD", "Monto aterrizado USD", "PDE", "Días sin novedad", "Último notice", "Resumen ejecutivo"];
     const esc = (v: unknown) => `"${String(v ?? "").replace(/"/g, '""')}"`;
     const lineas = filas.map(({ i, p }) =>
-      [i.ref_inicial, i.nombre, i.fecha_inicio, i.rme_nombre, i.pais, i.sector, ETAPAS.find((e) => e.id === i.etapa)?.nombre, i.estatus, i.prioridad_manual, p, i.monto_usd, i.dias_sin_novedad, i.ultimo_notice_numero, i.descripcion_corta]
+      [i.ref_inicial, i.nombre, i.origen_registro === "aterrizaje" ? "Reportada como aterrizada" : "Interés reportado", i.fecha_inicio, i.rme_nombre, i.pais, i.sector, ETAPAS.find((e) => e.id === i.etapa)?.nombre, i.estatus, i.prioridad_manual, p, i.monto_usd, i.monto_aterrizado_usd, i.pipe_registro, i.dias_sin_novedad, i.ultimo_notice_numero, i.resumen_ejecutivo ?? i.descripcion_corta]
         .map(esc)
         .join(","),
     );
@@ -74,7 +78,7 @@ export function ListaIntereses({ intereses, inicial }: { intereses: InterestSumm
   }
 
   const limpiar = () => {
-    setTexto(""); setEtapa(""); setEstatus("activo"); setPrioridad(""); setSector(""); setRme(""); setTurnoF(""); setSaludF("");
+    setTexto(""); setEtapa(""); setEstatus(""); setUniverso("todo"); setPde(""); setPrioridad(""); setSector(""); setRme(""); setTurnoF(""); setSaludF("");
   };
 
   return (
@@ -93,6 +97,14 @@ export function ListaIntereses({ intereses, inicial }: { intereses: InterestSumm
       </div>
 
       <div className="card p-3 flex flex-wrap gap-2 items-center">
+        <select className="select !w-auto font-semibold" value={universo} onChange={(e) => setUniverso(e.target.value as Universo)} aria-label="Subconjunto">
+          {UNIVERSOS.map((u) => <option key={u.id} value={u.id} title={u.ayuda}>{u.nombre}</option>)}
+        </select>
+        <select className="select !w-auto" value={pde} onChange={(e) => setPde(e.target.value as FiltroPDE)} aria-label="PDE">
+          <option value="">PDE: todos</option>
+          <option value="aprobado">Registrados en el PDE</option>
+          <option value="no_aprobado">No registrados en el PDE</option>
+        </select>
         <input className="input !w-64" placeholder="Buscar empresa, referencia, RME…" value={texto} onChange={(e) => setTexto(e.target.value)} />
         <select className="select !w-auto" value={etapa} onChange={(e) => setEtapa(e.target.value)} aria-label="Etapa">
           <option value="">Todas las etapas</option>
@@ -155,7 +167,7 @@ export function ListaIntereses({ intereses, inicial }: { intereses: InterestSumm
           <tbody>
             {filas.map(({ i, p }) => (
               <tr key={i.id}>
-                <td className="num font-bold text-accent">{i.estatus === "activo" ? p : "—"}</td>
+                <td className="num font-bold text-accent">{i.estatus === "activo" && i.etapa !== "aterrizado" ? p : "—"}</td>
                 <td className="max-w-[320px]">
                   <Link href={`/intereses/${i.id}`} className="font-semibold hover:underline">{i.nombre}</Link>
                   <div className="text-[12px] text-ink-3">{i.ref_inicial} · {i.sector ?? "Sin sector"} · {fechaCorta(i.fecha_inicio)}</div>
@@ -165,10 +177,11 @@ export function ListaIntereses({ intereses, inicial }: { intereses: InterestSumm
                   <div className="flex flex-col gap-1 items-start">
                     <EtapaChip etapa={i.etapa} />
                     <EstatusChip estatus={i.estatus} />
+                    <OrigenChip i={i} />
                   </div>
                 </td>
                 <td><PrioridadChip p={i.prioridad_manual} /></td>
-                <td className="num text-right font-semibold">{mdd(i.monto_usd)}</td>
+                <td className="num text-right font-semibold" title={i.etapa === "aterrizado" && i.monto_aterrizado_usd ? "Monto aterrizado" : "Monto estimado"}>{mdd(montoDe(i))}</td>
                 <td>
                   <div className="flex flex-col gap-1 items-start">
                     <SaludChip i={i} />

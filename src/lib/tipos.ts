@@ -1,27 +1,56 @@
-export type Etapa =
-  | "recibido"
-  | "deteccion"
-  | "diagnostico"
-  | "vinculacion"
-  | "facilitacion"
-  | "decision"
-  | "concretado"
-  | "postinversion";
+export type Etapa = "identificado" | "evaluacion" | "acompanamiento" | "decision" | "aterrizado";
 export type Estatus = "activo" | "dormido" | "descartado";
 export type Prioridad = "maxima" | "alta" | "media" | "baja";
 export type Direccion = "entrante" | "saliente" | "interno";
 export type Canal = "oficio" | "correo" | "whatsapp" | "llamada" | "videollamada" | "reunion" | "nota";
 export type EstatusGestion = "pendiente" | "enviada" | "respondida" | "atendida" | "sin_respuesta" | "cancelada";
+export type OrigenRegistro = "interes" | "aterrizaje";
 
-export const ETAPAS: { id: Etapa; nombre: string; corto: string; criterio: string }[] = [
-  { id: "recibido", nombre: "0. Recibido", corto: "Recibido", criterio: "Llegó el notice inicial de la RME y la JDE aún no responde." },
-  { id: "deteccion", nombre: "1. Detección", corto: "Detección", criterio: "Ya hubo acuse de la JDE; el interés es real pero aún general." },
-  { id: "diagnostico", nombre: "2. Diagnóstico", corto: "Diagnóstico", criterio: "Hay requerimientos concretos: ubicación, monto, plazos, incentivos o apoyos." },
-  { id: "vinculacion", nombre: "3. Vinculación", corto: "Vinculación", criterio: "Hay al menos una gestión enviada a un actor (DGCP, AMSDE, JUCI, dependencia, SEDECO, cámara)." },
-  { id: "facilitacion", nombre: "4. Facilitación", corto: "Facilitación", criterio: "Hubo o está agendada una reunión o visita directa entre la empresa y autoridades." },
-  { id: "decision", nombre: "5. Decisión", corto: "Decisión", criterio: "La empresa recibió lo que pidió y evalúa internamente su decisión." },
-  { id: "concretado", nombre: "6. Concretado", corto: "Concretado", criterio: "La empresa anunció o confirmó la inversión." },
-  { id: "postinversion", nombre: "7. Postinversión", corto: "Postinversión", criterio: "Acompañamiento posterior: permisos, expansión, cartas de reconocimiento." },
+/**
+ * Investor journey simplificado (5 eslabones), inspirado en el embudo de gestión de prospectos de las
+ * agencias de promoción de inversiones: prospecto → evaluación → acompañamiento → decisión → aterrizaje.
+ */
+export const ETAPAS: { id: Etapa; nombre: string; corto: string; descripcion: string; criterio: string; automatico: string }[] = [
+  {
+    id: "identificado",
+    nombre: "1. Identificado",
+    corto: "Identificado",
+    descripcion: "Una RME reportó que la empresa tiene interés en invertir en México.",
+    criterio: "Hay un notice de la RME con el interés, aunque todavía sea general.",
+    automatico: "Todo interés nuevo empieza aquí.",
+  },
+  {
+    id: "evaluacion",
+    nombre: "2. En evaluación",
+    corto: "En evaluación",
+    descripcion: "La empresa evalúa a México y ya pidió algo concreto.",
+    criterio: "Planteó necesidades específicas: ubicación, terrenos, incentivos, socios, permisos, financiamiento, monto o plazos.",
+    automatico: "Pasa aquí cuando un notice registra necesidades o solicitudes concretas de la empresa.",
+  },
+  {
+    id: "acompanamiento",
+    nombre: "3. En acompañamiento",
+    corto: "En acompañamiento",
+    descripcion: "La JDE ya movió a otros actores para atender el proyecto.",
+    criterio: "Hay gestiones con DGCP, AMSDE, SEDECOs, JUCI, dependencias federales o cámaras, o reuniones y visitas con autoridades.",
+    automatico: "Pasa aquí cuando se registra una gestión con otro actor o una reunión, videollamada o visita.",
+  },
+  {
+    id: "decision",
+    nombre: "4. Por decidir",
+    corto: "Por decidir",
+    descripcion: "La empresa ya tiene lo que necesitaba y está tomando su decisión.",
+    criterio: "Se entregó la información o concluyeron las reuniones; la empresa analiza internamente, o anunció su intención pero falta formalizarla.",
+    automatico: "Lo sugiere la IA al leer los notices; se aplica al confirmar.",
+  },
+  {
+    id: "aterrizado",
+    nombre: "5. Aterrizada",
+    corto: "Aterrizada",
+    descripcion: "La inversión se concretó.",
+    criterio: "La empresa confirmó o anunció la inversión: compra, construcción, inicio de operaciones o expansión. Incluye el acompañamiento posterior.",
+    automatico: "Nunca se marca sola: la IA puede sugerirlo, pero una persona lo confirma (afecta el monto aterrizado).",
+  },
 ];
 export const ETAPA_NOMBRE = Object.fromEntries(ETAPAS.map((e) => [e.id, e.nombre])) as Record<Etapa, string>;
 export const ETAPA_CORTO = Object.fromEntries(ETAPAS.map((e) => [e.id, e.corto])) as Record<Etapa, string>;
@@ -64,6 +93,7 @@ export const GESTION_NOMBRE: Record<EstatusGestion, string> = {
   cancelada: "Cancelada",
 };
 
+/** Registro en el Plan de Diplomacia Económica (PDE, antes PIPE) */
 export const PIPE_NOMBRE: Record<string, string> = {
   aprobado: "Aprobado",
   rechazado: "Rechazado",
@@ -72,7 +102,7 @@ export const PIPE_NOMBRE: Record<string, string> = {
 
 /** Tipos de notice ECO que el generador sabe redactar (derivados de los ECO reales). */
 export const TIPOS_ECO: { id: string; nombre: string; destino: "rme" | "actor" | "interno"; descripcion: string }[] = [
-  { id: "agradecimiento", nombre: "Agradecimiento / acuse", destino: "rme", descripcion: "Agradece el informe, toma nota y pide mantener informada a la JDE (y registrar en el PIPE si aplica)." },
+  { id: "agradecimiento", nombre: "Agradecimiento / acuse", destino: "rme", descripcion: "Agradece el informe, toma nota y pide mantener informada a la JDE (y registrar en el PDE si aplica)." },
   { id: "seguimiento_activo", nombre: "¿Sigue vigente el interés?", destino: "rme", descripcion: "Pregunta a la RME si la empresa mantiene su interés; puede compartir recursos como el formulario de la AMPIP." },
   { id: "informe_rme", nombre: "Informe a la RME de gestiones", destino: "rme", descripcion: "Informa a la RME qué gestiones se realizaron o qué respondió una dependencia." },
   { id: "envio_contactos", nombre: "Envío de contactos", destino: "rme", descripcion: "Comparte contactos de cámaras, asociaciones o dependencias para que la RME los transmita a la empresa." },
@@ -116,6 +146,11 @@ export type InterestSummary = {
   proxima_fecha: string | null;
   proxima_fecha_motivo: string | null;
   notas_internas: string | null;
+  origen_registro: OrigenRegistro;
+  monto_aterrizado_usd: number | null;
+  fecha_aterrizaje: string | null;
+  resumen_ejecutivo: string | null;
+  resumen_actualizado_at: string | null;
   updated_at: string;
   total_notices: number;
   notices_salientes: number;
@@ -128,11 +163,14 @@ export type InterestSummary = {
   ultimo_notice_canal: Canal | null;
   ultimo_notice_resumen: string | null;
   ultimo_notice_remitente: string | null;
+  ultimo_notice_destinatarios: string | null;
+  ultimo_notice_cc: string | null;
   dias_sin_novedad: number | null;
   gestiones_abiertas: number;
   gestion_mas_antigua: string | null;
   tareas_pendientes: number;
   tareas_vencidas: number;
+  documentos: number;
 };
 
 export type Notice = {
@@ -143,6 +181,7 @@ export type Notice = {
   direccion: Direccion;
   remitente: string | null;
   destinatarios: string | null;
+  cc: string | null;
   asunto: string | null;
   resumen: string | null;
   texto: string | null;
@@ -181,3 +220,50 @@ export type Tarea = {
 };
 
 export type Miembro = { id: string; nombre: string; iniciales: string; cargo: string | null; rol: "admin" | "editor" | "lector"; activo: boolean };
+
+export type Documento = {
+  id: string;
+  interest_id: string | null;
+  notice_id: string | null;
+  categoria: "ficha" | "notice" | "anexo" | "carta" | "correo" | "otro";
+  nombre: string;
+  path: string | null;
+  drive_id: string | null;
+  drive_url: string | null;
+  tipo: string | null;
+  tamano: number | null;
+  created_at: string;
+};
+
+export const CATEGORIA_DOC: Record<Documento["categoria"], string> = {
+  ficha: "Ficha de inversión",
+  notice: "Notice (PDF)",
+  anexo: "Anexo",
+  carta: "Carta de alto impacto",
+  correo: "Correo original",
+  otro: "Otro documento",
+};
+
+export type Contacto = { id: string; actor_id: string; nombre: string; puesto: string | null; correo: string | null; telefono: string | null; notas: string | null };
+export type Persona = { id: string; interest_id: string; nombre: string; organizacion: string | null; cargo: string | null; correo: string | null; telefono: string | null; notas: string | null; created_at: string };
+
+/** Tipos de comunicación para filtrar la línea de tiempo */
+export type TipoComunicacion = "eco" | "rme" | "otros" | "whatsapp" | "llamada" | "nota";
+export const TIPO_COMUNICACION: { id: TipoComunicacion; nombre: string; ayuda: string }[] = [
+  { id: "eco", nombre: "ECO (JDE)", ayuda: "Notices y correos enviados por la JDE" },
+  { id: "rme", nombre: "Notices de RME", ayuda: "Comunicaciones de embajadas, consulados y oficinas" },
+  { id: "otros", nombre: "Dependencias y empresas", ayuda: "SE, SEDECOs, DGCP, AMSDE, cámaras, la empresa…" },
+  { id: "whatsapp", nombre: "WhatsApp", ayuda: "Mensajes de WhatsApp" },
+  { id: "llamada", nombre: "Llamadas y reuniones", ayuda: "Llamadas, videollamadas y reuniones" },
+  { id: "nota", nombre: "Notas internas", ayuda: "Notas del equipo y reenvíos internos" },
+];
+export function tipoComunicacion(n: { canal: Canal; direccion: Direccion; remitente: string | null; numero: string }): TipoComunicacion {
+  if (n.direccion === "interno" || n.canal === "nota") return "nota";
+  if (n.canal === "whatsapp") return "whatsapp";
+  if (n.canal === "llamada" || n.canal === "videollamada" || n.canal === "reunion") return "llamada";
+  if (n.direccion === "saliente") return "eco";
+  const r = (n.remitente ?? "").trim();
+  if (/^(Consulmex|Embamex|Oficina|Embajada|Consulado)/i.test(r)) return "rme";
+  if (!r && /^[A-Z]{2,6}[-‑ ]?\d/i.test(n.numero) && !/^ECO/i.test(n.numero)) return "rme";
+  return "otros";
+}

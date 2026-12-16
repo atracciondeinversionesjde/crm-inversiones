@@ -217,6 +217,7 @@ export async function procesarCorreoAutomatico(
       gestiones: ext.gestiones,
       archivos: opts.archivos,
       anexosDe: ext.anexos_de_notice,
+      personas: ext.personas,
       origen: "correo",
     },
     { memberId: opts.memberId, sistema: true, modoDatos: "solo_vacios", soloAvanzar: true },
@@ -231,5 +232,7 @@ export async function procesarCorreoAutomatico(
       resultado: { aplicado: true, razon: d.razon, ...resumen, tambien_menciona: ext.intereses_adicionales },
     })
     .eq("id", r.inboxId);
+  const { intentarResumen } = await import("./resumen");
+  await intentarResumen(sb, resumen.interestId);
   return { aplicado: true as const, resumen, inboxId: r.inboxId };
 }

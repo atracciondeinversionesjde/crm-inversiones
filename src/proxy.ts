@@ -25,7 +25,7 @@ export async function proxy(request: NextRequest) {
   } = await supabase.auth.getUser();
 
   const ruta = request.nextUrl.pathname;
-  const esPublica = PUBLICAS.some((p) => ruta.startsWith(p)) || ruta.startsWith("/api/correo-entrante");
+  const esPublica = PUBLICAS.some((p) => ruta.startsWith(p)) || ruta.startsWith("/api/correo-entrante") || ruta.startsWith("/api/importar-drive");
   if (!user && !esPublica) {
     const url = request.nextUrl.clone();
     url.pathname = "/login";

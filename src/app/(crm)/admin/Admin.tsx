@@ -1,6 +1,9 @@
 "use client";
-import { useMemo, useRef, useState, useTransition } from "react";
-import type { Miembro } from "@/lib/tipos";
+import { Fragment, useMemo, useRef, useState, useTransition } from "react";
+import type { Pesos } from "@/lib/reglas";
+import type { Contacto, Miembro } from "@/lib/tipos";
+import { ContactosActor } from "./Contactos";
+import { EditorPesos } from "./Pesos";
 import { actualizarActor, actualizarCC, actualizarMiembro, agregarActor, agregarCorreo, agregarMiembro, quitarCorreo } from "./acciones";
 
 type Actor = { id: string; nombre: string; tipo: string; correo: string | null; region: string | null; prefijo_ref: string | null; pais: string | null };
@@ -19,7 +22,14 @@ const TIPOS: Record<string, string> = {
 };
 const ROLES = { admin: "Administrador", editor: "Editor", lector: "Solo lectura" };
 
-export function Admin({ equipo, correos, actores, cc, yo }: { equipo: Miembro[]; correos: { email: string; member_id: string }[]; actores: Actor[]; cc: CC[]; yo: string }) {
+export function Admin({
+  equipo, correos, actores, cc, contactos, pesos, sinResumen, yo,
+}: {
+  equipo: Miembro[]; correos: { email: string; member_id: string }[]; actores: Actor[]; cc: CC[]; contactos: Contacto[]; pesos: Pesos; sinResumen: number; yo: string;
+}) {
+  const [abierto, setAbierto] = useState<string | null>(null);
+  const [resumenes, setResumenes] = useState<string | null>(null);
+  const contactosDe = (id: string) => contactos.filter((c) => c.actor_id === id);
   const [pend, start] = useTransition();
   const [msg, setMsg] = useState<{ ok: boolean; t: string } | null>(null);
   const [filtroActor, setFiltroActor] = useState("");
@@ -33,8 +43,15 @@ export function Admin({ equipo, correos, actores, cc, yo }: { equipo: Miembro[];
     });
 
   const actoresFiltrados = useMemo(
-    () => actores.filter((a) => !filtroActor || `${a.nombre} ${a.prefijo_ref ?? ""} ${a.pais ?? ""}`.toLowerCase().includes(filtroActor.toLowerCase())),
-    [actores, filtroActor],
+    () =>
+      actores.filter(
+        (a) =>
+          !filtroActor ||
+          `${a.nombre} ${a.prefijo_ref ?? ""} ${a.pais ?? ""} ${contactos.filter((c) => c.actor_id === a.id).map((c) => `${c.nombre} ${c.correo ?? ""} ${c.puesto ?? ""}`).join(" ")}`
+            .toLowerCase()
+            .includes(filtroActor.toLowerCase()),
+      ),
+    [actores, filtroActor, contactos],
   );
 
   return (
@@ -130,18 +147,24 @@ export function Admin({ equipo, correos, actores, cc, yo }: { equipo: Miembro[];
       <section className="card p-4">
         <div className="flex flex-wrap items-end gap-2 mb-3">
           <div>
-            <h2 className="font-bold">Directorio de actores ({actores.length})</h2>
-            <p className="text-[12.5px] text-ink-3">RMEs, dependencias, SEDECOs y cámaras. El prefijo ayuda a reconocer de qué RME viene un notice; el correo se usa en los borradores.</p>
+            <h2 className="font-bold">Directorio ({actores.length} organizaciones · {contactos.length} contactos)</h2>
+            <p className="text-[12.5px] text-ink-3">RMEs, dependencias, SEDECOs y cámaras. Cada organización puede tener varios contactos con su puesto y notas. El correo general se usa en los borradores.</p>
           </div>
           <input className="input !w-64 ml-auto" placeholder="Filtrar…" value={filtroActor} onChange={(e) => setFiltroActor(e.target.value)} />
         </div>
         <div className="overflow-x-auto max-h-[480px] overflow-y-auto">
           <table className="tabla min-w-[760px]">
-            <thead><tr><th>Nombre</th><th>Tipo</th><th>Prefijo</th><th>Región</th><th>Correo</th></tr></thead>
+            <thead><tr><th>Organización</th><th>Contactos</th><th>Tipo</th><th>Prefijo</th><th>Región</th><th>Correo general</th></tr></thead>
             <tbody>
               {actoresFiltrados.map((a) => (
-                <tr key={a.id}>
-                  <td className="font-semibold text-[13px]">{a.nombre}</td>
+                <Fragment key={a.id}>
+                <tr>
+                  <td className="font-semibold text-[13px]">
+                    <button className="hover:underline text-left" onClick={() => setAbierto(abierto === a.id ? null : a.id)}>{abierto === a.id ? "▾" : "▸"} {a.nombre}</button>
+                  </td>
+                  <td>
+                    <button className="chip hover:underline" onClick={() => setAbierto(abierto === a.id ? null : a.id)}>{contactosDe(a.id).length}</button>
+                  </td>
                   <td className="text-[12.5px]">{TIPOS[a.tipo] ?? a.tipo}</td>
                   <td>
                     <input className="input !py-0.5 !w-20" defaultValue={a.prefijo_ref ?? ""} onBlur={(e) => e.target.value !== (a.prefijo_ref ?? "") && run(() => actualizarActor(a.id, { prefijo_ref: e.target.value.toUpperCase() || null }))} />
@@ -156,6 +179,14 @@ export function Admin({ equipo, correos, actores, cc, yo }: { equipo: Miembro[];
                     <input className="input !py-0.5" defaultValue={a.correo ?? ""} placeholder="correo@…" onBlur={(e) => e.target.value !== (a.correo ?? "") && run(() => actualizarActor(a.id, { correo: e.target.value.trim() || null }))} />
                   </td>
                 </tr>
+                {abierto === a.id && (
+                  <tr>
+                    <td colSpan={6} className="!bg-surface">
+                      <ContactosActor actorId={a.id} contactos={contactosDe(a.id)} />
+                    </td>
+                  </tr>
+                )}
+                </Fragment>
               ))}
             </tbody>
           </table>
@@ -172,6 +203,27 @@ export function Admin({ equipo, correos, actores, cc, yo }: { equipo: Miembro[];
           <div><label className="label">Correo</label><input name="correo" className="input" /></div>
           <button className="btn" disabled={pend}>Agregar</button>
         </form>
+      </section>
+
+      <EditorPesos pesos={pesos} />
+
+      <section className="card p-4">
+        <h2 className="font-bold">Resúmenes ejecutivos</h2>
+        <p className="text-[12.5px] text-ink-3">
+          Se actualizan solos cuando entra un correo o una captura. Hay {sinResumen} intereses sin resumen todavía. Generarlos cuesta alrededor de 1 centavo de dólar cada uno.
+        </p>
+        <button
+          className="btn btn-sm mt-2"
+          disabled={!sinResumen || !!resumenes}
+          onClick={async () => {
+            const r = await fetch("/api/ia/resumenes", { method: "POST" });
+            const j = await r.json();
+            setResumenes(r.ok ? `Generando ${j.pendientes} resúmenes en segundo plano (tarda unos minutos).` : j.error);
+          }}
+        >
+          Generar los {sinResumen} resúmenes faltantes
+        </button>
+        {resumenes && <p className="text-[12.5px] text-ink-2 mt-1">{resumenes}</p>}
       </section>
     </div>
   );
