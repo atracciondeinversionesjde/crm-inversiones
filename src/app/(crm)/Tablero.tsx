@@ -7,7 +7,7 @@ import { colorEtapa, EtapaChip, SaludChip } from "@/components/Chips";
 import { mdd, plural } from "@/lib/formato";
 import { puntaje, turno, UMBRALES, type Pesos } from "@/lib/reglas";
 import { ETAPAS, type InterestSummary } from "@/lib/tipos";
-import { enPDE, enUniverso, montoDe, UNIVERSOS, type FiltroPDE, type Universo } from "@/lib/universo";
+import { enMonto, enPDE, enUniverso, montoDe, tieneMonto, UNIVERSOS, type FiltroMonto, type FiltroPDE, type Universo } from "@/lib/universo";
 
 const MESES = ["ene", "feb", "mar", "abr", "may", "jun", "jul", "ago", "sep", "oct", "nov", "dic"];
 
@@ -26,6 +26,7 @@ function Kpi({ titulo, valor, nota, href, activo, onClick }: { titulo: string; v
 export function Tablero({ intereses, pesos }: { intereses: InterestSummary[]; pesos: Pesos }) {
   const [universo, setUniverso] = useState<Universo>("todo");
   const [pde, setPde] = useState<FiltroPDE>("");
+  const [conMonto, setConMonto] = useState<FiltroMonto>("");
   const [sector, setSector] = useState("");
   const [rme, setRme] = useState("");
   const [incluirInactivos, setIncluirInactivos] = useState(false);
@@ -35,7 +36,8 @@ export function Tablero({ intereses, pesos }: { intereses: InterestSummary[]; pe
   const rmes = useMemo(() => [...new Set(intereses.map((i) => i.rme_nombre).filter(Boolean) as string[])].sort(), [intereses]);
 
   // Filtros comunes (sector, RME, PDE) — antes del universo, para que los indicadores respondan a ellos
-  const base = intereses.filter((i) => (!sector || (i.sector ?? "").includes(sector)) && (!rme || i.rme_nombre === rme) && enPDE(i, pde));
+  const base = intereses.filter((i) => (!sector || (i.sector ?? "").includes(sector)) && (!rme || i.rme_nombre === rme) && enPDE(i, pde) && enMonto(i, conMonto));
+  const sinMonto = (xs: InterestSummary[]) => xs.filter((i) => !tieneMonto(i)).length;
   const suma = (xs: InterestSummary[]) => xs.reduce((s, i) => s + montoDe(i), 0);
 
   const seguimiento = base.filter((i) => enUniverso(i, "seguimiento"));
@@ -55,6 +57,7 @@ export function Tablero({ intereses, pesos }: { intereses: InterestSummary[]; pe
   if (sector) q.set("sector", sector);
   if (rme) q.set("rme", rme);
   if (pde) q.set("pde", pde);
+  if (conMonto) q.set("monto", conMonto);
   q.set("universo", universo);
 
   const embudo: Barra[] = ETAPAS.map((e) => {
@@ -66,9 +69,9 @@ export function Tablero({ intereses, pesos }: { intereses: InterestSummary[]; pe
       clave: e.id,
       etiqueta: e.nombre,
       valor: medida === "conteo" ? xs.length : monto,
-      texto: fmt(xs.length, monto),
+      texto: medida === "monto" && sinMonto(xs) ? `${fmt(xs.length, monto)} · ${sinMonto(xs)} sin monto` : fmt(xs.length, monto),
       color: colorEtapa(e.id),
-      detalle: `${plural(xs.length, "registro", "registros")} · ${mdd(monto, "$0")} — ${e.descripcion}`,
+      detalle: `${plural(xs.length, "registro", "registros")} (${sinMonto(xs)} sin monto identificado) · ${mdd(monto, "$0")} — ${e.descripcion}`,
       href: `/intereses?${p}`,
     };
   });
@@ -124,6 +127,11 @@ export function Tablero({ intereses, pesos }: { intereses: InterestSummary[]; pe
             <option value="aprobado">Registrados en el PDE</option>
             <option value="no_aprobado">No registrados en el PDE</option>
           </select>
+          <select className="select !w-auto" value={conMonto} onChange={(e) => setConMonto(e.target.value as FiltroMonto)} aria-label="Monto">
+            <option value="">Con y sin monto</option>
+            <option value="con">Solo con monto identificado</option>
+            <option value="sin">Solo sin monto identificado</option>
+          </select>
           <select className="select !w-auto max-w-48" value={sector} onChange={(e) => setSector(e.target.value)} aria-label="Sector">
             <option value="">Todos los sectores</option>
             {sectores.map((s) => <option key={s}>{s}</option>)}
@@ -144,16 +152,34 @@ export function Tablero({ intereses, pesos }: { intereses: InterestSummary[]; pe
 
       {/* Respuestas rápidas */}
       <div className="grid grid-cols-2 lg:grid-cols-4 gap-3">
-        <Kpi titulo="Monto en seguimiento" valor={mdd(suma(seguimiento), "$0")} nota={`${plural(seguimiento.length, "interés activo", "intereses activos")} sin aterrizar · ${seguimiento.filter((i) => i.monto_usd).length} con monto`} onClick={() => setUniverso("seguimiento")} activo={universo === "seguimiento"} />
-        <Kpi titulo="Inversión aterrizada (total)" valor={mdd(suma(aterrizadas), "$0")} nota={plural(aterrizadas.length, "inversión", "inversiones")} onClick={() => setUniverso("aterrizadas")} activo={universo === "aterrizadas"} />
         <Kpi
-          titulo="Aterrizada de intereses reportados"
+          titulo="Intereses activos (aún sin aterrizar)"
+          valor={mdd(suma(seguimiento), "$0")}
+          nota={<>{plural(seguimiento.length, "interés", "intereses")} · <b className="text-warn">{sinMonto(seguimiento)} sin monto identificado</b> (no suman)</>}
+          onClick={() => setUniverso("seguimiento")}
+          activo={universo === "seguimiento"}
+        />
+        <Kpi
+          titulo="Toda la inversión aterrizada"
+          valor={mdd(suma(aterrizadas), "$0")}
+          nota={<>{plural(aterrizadas.length, "inversión", "inversiones")}{sinMonto(aterrizadas) ? <> · <b className="text-warn">{sinMonto(aterrizadas)} sin monto</b></> : null}</>}
+          onClick={() => setUniverso("aterrizadas")}
+          activo={universo === "aterrizadas"}
+        />
+        <Kpi
+          titulo="Aterrizada que empezó como interés"
           valor={mdd(suma(aterrInteres), "$0")}
-          nota={<>{plural(aterrInteres.length, "interés", "intereses")} · {conversion}% de los {reportados.length} reportados aterrizó</>}
+          nota={<>{plural(aterrInteres.length, "interés", "intereses")} · {conversion}% de los {reportados.length} que reportaron las RMEs ya aterrizó</>}
           onClick={() => setUniverso("aterrizadas_interes")}
           activo={universo === "aterrizadas_interes"}
         />
-        <Kpi titulo="Aterrizada reportada directamente" valor={mdd(suma(aterrDirectas), "$0")} nota={`${plural(aterrDirectas.length, "inversión", "inversiones")} sin interés previo`} onClick={() => setUniverso("aterrizadas_directas")} activo={universo === "aterrizadas_directas"} />
+        <Kpi
+          titulo="Aterrizada sin interés previo"
+          valor={mdd(suma(aterrDirectas), "$0")}
+          nota={`${plural(aterrDirectas.length, "inversión", "inversiones")} que se reportaron ya concretadas`}
+          onClick={() => setUniverso("aterrizadas_directas")}
+          activo={universo === "aterrizadas_directas"}
+        />
       </div>
 
       <div className="card p-3 flex flex-wrap items-center gap-2">
@@ -170,6 +196,11 @@ export function Tablero({ intereses, pesos }: { intereses: InterestSummary[]; pe
         )}
         <span className="text-[12.5px] text-ink-3 w-full">
           {UNIVERSOS.find((u) => u.id === universo)?.ayuda} · <b className="text-ink">{plural(universoActual.length, "registro", "registros")}</b> · <b className="text-ink">{mdd(suma(universoActual), "$0")}</b>
+          {sinMonto(universoActual) > 0 && (
+            <>
+              {" "}· <a className="text-warn underline" href={`/intereses?universo=${universo}&monto=sin`}>{sinMonto(universoActual)} sin monto identificado</a> (no se suman)
+            </>
+          )}
         </span>
       </div>
 
@@ -204,14 +235,16 @@ export function Tablero({ intereses, pesos }: { intereses: InterestSummary[]; pe
         ) : (
           <section className="card p-4">
             <h2 className="font-bold">Prioridades de seguimiento</h2>
-            <p className="text-[12px] text-ink-3 mb-3">Puntaje calculado con los pesos de Administración → Prioridad</p>
+            <p className="text-[12px] text-ink-3 mb-3">
+              Puntaje con datos objetivos (monto, etapa y señales) · <Link href="/prioridad" className="text-accent hover:underline">¿cómo se calcula?</Link>
+            </p>
             <ul className="divide-y divide-line">
               {top.map((i) => (
                 <li key={i.id} className="py-2 flex items-center gap-2">
                   <span className="num font-bold w-8 text-right text-accent">{puntaje(i, pesos).total}</span>
                   <Link href={`/intereses/${i.id}`} className="font-semibold hover:underline truncate flex-1">{i.nombre}</Link>
                   <EtapaChip etapa={i.etapa} />
-                  <span className="num text-[12.5px] w-20 text-right">{mdd(i.monto_usd)}</span>
+                  <span className="num text-[12.5px] w-20 text-right">{mdd(i.monto_usd, "Sin monto")}</span>
                 </li>
               ))}
             </ul>

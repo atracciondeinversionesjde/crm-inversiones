@@ -1,9 +1,7 @@
 "use client";
 import { Fragment, useMemo, useRef, useState, useTransition } from "react";
-import type { Pesos } from "@/lib/reglas";
 import type { Contacto, Miembro } from "@/lib/tipos";
 import { ContactosActor } from "./Contactos";
-import { EditorPesos } from "./Pesos";
 import { actualizarActor, actualizarCC, actualizarMiembro, agregarActor, agregarCorreo, agregarMiembro, quitarCorreo } from "./acciones";
 
 type Actor = { id: string; nombre: string; tipo: string; correo: string | null; region: string | null; prefijo_ref: string | null; pais: string | null };
@@ -23,9 +21,9 @@ const TIPOS: Record<string, string> = {
 const ROLES = { admin: "Administrador", editor: "Editor", lector: "Solo lectura" };
 
 export function Admin({
-  equipo, correos, actores, cc, contactos, pesos, sinResumen, yo,
+  equipo, correos, actores, cc, contactos, sinResumen, yo,
 }: {
-  equipo: Miembro[]; correos: { email: string; member_id: string }[]; actores: Actor[]; cc: CC[]; contactos: Contacto[]; pesos: Pesos; sinResumen: number; yo: string;
+  equipo: Miembro[]; correos: { email: string; member_id: string }[]; actores: Actor[]; cc: CC[]; contactos: Contacto[]; sinResumen: number; yo: string;
 }) {
   const [abierto, setAbierto] = useState<string | null>(null);
   const [resumenes, setResumenes] = useState<string | null>(null);
@@ -205,7 +203,11 @@ export function Admin({
         </form>
       </section>
 
-      <EditorPesos pesos={pesos} />
+      <section className="card p-4">
+        <h2 className="font-bold">Prioridad</h2>
+        <p className="text-[12.5px] text-ink-3">La metodología y los pesos están en su propia página, visible para todo el equipo. Solo un administrador puede cambiar los pesos.</p>
+        <a href="/prioridad" className="btn btn-sm mt-2">Abrir «Cómo se prioriza»</a>
+      </section>
 
       <section className="card p-4">
         <h2 className="font-bold">Resúmenes ejecutivos</h2>

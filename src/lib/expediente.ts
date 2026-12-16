@@ -73,7 +73,7 @@ export function textoExpediente(exp: Expediente): string {
   l.push(`Etapa actual: ${ETAPA_NOMBRE[i.etapa]} · Estatus: ${i.estatus}${i.motivo_cierre ? ` (${i.motivo_cierre})` : ""}`);
   if (i.origen_registro === "aterrizaje") l.push("Origen: inversión reportada directamente como aterrizada (sin interés previo registrado).");
   if (i.monto_aterrizado_usd) l.push(`Monto aterrizado: ${mdd(i.monto_aterrizado_usd)}${i.fecha_aterrizaje ? ` (${fechaCorta(i.fecha_aterrizaje)})` : ""}`);
-  l.push(`Prioridad manual: ${i.prioridad_manual ?? "—"} · Alineado a Plan México: ${i.plan_mexico ? "sí" : "no"} · Registro en el PDE: ${i.pipe_registro}`);
+  l.push(`Prioridad marcada por el equipo (informativa, no se usa para priorizar): ${i.prioridad_manual ?? "—"} · Alineado a Plan México: ${i.plan_mexico ? "sí" : "no"} · Registro en el PDE: ${i.pipe_registro}`);
   l.push(`Días sin novedades: ${i.dias_sin_novedad ?? "—"} · Próxima fecha: ${i.proxima_fecha ? `${fechaCorta(i.proxima_fecha)} (${i.proxima_fecha_motivo ?? ""})` : "—"}`);
   if (i.descripcion_corta) l.push(`\nDescripción estratégica: ${i.descripcion_corta}`);
   if (i.descripcion) l.push(`Descripción: ${i.descripcion}`);

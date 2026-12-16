@@ -87,7 +87,7 @@ export function Datos({
         <Campo n="empleos" l="Empleos" v={i.empleos} t="number" />
         <Campo n="estados_destino" l="Estados de interés" v={i.estados_destino.join(", ")} ph="Tamaulipas, Guanajuato" />
         <div>
-          <label className="label">Prioridad (manual)</label>
+          <label className="label">Prioridad del equipo (no cuenta en el puntaje)</label>
           <select name="prioridad_manual" className="select" defaultValue={i.prioridad_manual ?? ""}>
             <option value="">—</option>
             {Object.entries(PRIORIDAD_NOMBRE).map(([k, v]) => <option key={k} value={k}>{v}</option>)}

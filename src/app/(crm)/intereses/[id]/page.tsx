@@ -1,6 +1,6 @@
 import Link from "next/link";
 import { notFound } from "next/navigation";
-import { EtapaChip, OrigenChip, PrioridadChip, SaludChip, TurnoChip } from "@/components/Chips";
+import { EtapaChip, OrigenChip, SaludChip, TurnoChip } from "@/components/Chips";
 import { cargarPesos } from "@/lib/datos";
 import { fechaCorta, mdd } from "@/lib/formato";
 import { puntaje, sugerenciaEtapa, TURNO_NOMBRE, turno } from "@/lib/reglas";
@@ -102,7 +102,6 @@ export default async function Ficha({ params, searchParams }: PageProps<"/intere
             <div className="flex flex-wrap gap-1.5 mt-3">
               <EtapaChip etapa={i.etapa} estatus={i.estatus} />
               <OrigenChip i={i} />
-              <PrioridadChip p={i.prioridad_manual} />
               <SaludChip i={i} />
               <TurnoChip i={i} />
               {i.plan_mexico && <span className="chip">Plan México</span>}
@@ -119,7 +118,9 @@ export default async function Ficha({ params, searchParams }: PageProps<"/intere
               )}
             </div>
             <div title={enEmbudo ? `Cómo se calculó:\n${p.razones.map((r) => `${r.pts > 0 ? "+" : ""}${r.pts}  ${r.texto}`).join("\n")}` : undefined}>
-              <div className="text-ink-3 text-[12px]">Prioridad calculada {enEmbudo && "ⓘ"}</div>
+              <div className="text-ink-3 text-[12px]">
+                Prioridad calculada {enEmbudo && "ⓘ"} <Link href="/prioridad" className="text-accent hover:underline">método</Link>
+              </div>
               <div className="text-xl font-bold num text-accent">{enEmbudo ? p.total : "—"}</div>
             </div>
             <div>

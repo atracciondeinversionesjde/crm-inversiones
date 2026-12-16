@@ -23,7 +23,7 @@ export async function POST() {
       "Acciones sugeridas por las reglas (ordenadas por puntaje):",
       ...acciones.map(
         (a) =>
-          `- [${nombreSeccion[a.tipo]}] ${a.interes.nombre} (${a.interes.ref_inicial}; ${a.interes.rme_nombre ?? "—"}; ${ETAPA_NOMBRE[a.interes.etapa]}; ${mdd(a.interes.monto_usd, "monto s/e")}; prioridad ${a.interes.prioridad_manual ?? "—"}; puntaje ${Math.round(a.puntaje)}): ${a.titulo}. ${a.detalle}`,
+          `- [${nombreSeccion[a.tipo]}] ${a.interes.nombre} (${a.interes.ref_inicial}; ${a.interes.rme_nombre ?? "—"}; ${ETAPA_NOMBRE[a.interes.etapa]}; ${mdd(a.interes.monto_usd, "monto s/e")}; puntaje ${Math.round(a.puntaje)}): ${a.titulo}. ${a.detalle}`,
       ),
     ].join("\n");
     const b = await estructurado({ esquema: EsquemaBriefing, sistema: SISTEMA_BRIEFING, contenido: [{ type: "text", text: texto }], effort: "medium" });

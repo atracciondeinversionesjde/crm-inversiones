@@ -10,6 +10,7 @@ const LINKS = [
   { href: "/intereses", nombre: "Intereses" },
   { href: "/captura", nombre: "Capturar" },
   { href: "/notices", nombre: "Notices" },
+  { href: "/prioridad", nombre: "Cómo se prioriza" },
   { href: "/admin", nombre: "Administración" },
 ];
 

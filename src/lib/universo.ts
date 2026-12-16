@@ -4,12 +4,12 @@ import type { InterestSummary } from "./tipos";
 export type Universo = "todo" | "seguimiento" | "intereses" | "aterrizadas" | "aterrizadas_interes" | "aterrizadas_directas";
 
 export const UNIVERSOS: { id: Universo; nombre: string; ayuda: string }[] = [
-  { id: "todo", nombre: "Todo", ayuda: "Intereses reportados e inversiones aterrizadas, de cualquier estatus." },
-  { id: "seguimiento", nombre: "En seguimiento", ayuda: "Intereses de inversión activos que todavía no aterrizan." },
-  { id: "intereses", nombre: "Intereses reportados", ayuda: "Todo lo que una RME reportó como interés de inversión, haya aterrizado o no." },
-  { id: "aterrizadas", nombre: "Aterrizadas (todas)", ayuda: "Toda la inversión concretada: la que vino de un interés y la reportada directamente." },
-  { id: "aterrizadas_interes", nombre: "Aterrizadas de intereses reportados", ayuda: "Intereses de inversión que la RME reportó y que ya se concretaron." },
-  { id: "aterrizadas_directas", nombre: "Aterrizadas reportadas directamente", ayuda: "Inversiones que se reportaron ya concretadas, sin un interés previo registrado." },
+  { id: "todo", nombre: "Todo el portafolio", ayuda: "Todos los registros: intereses de inversión e inversiones aterrizadas, de cualquier estatus." },
+  { id: "seguimiento", nombre: "Intereses activos (aún sin aterrizar)", ayuda: "Intereses de inversión que se siguen trabajando y todavía no se concretan." },
+  { id: "intereses", nombre: "Todos los intereses que reportaron las RMEs", ayuda: "Todo lo que una RME reportó como interés de inversión: activo, aterrizado, dormido o descartado." },
+  { id: "aterrizadas", nombre: "Toda la inversión aterrizada", ayuda: "Toda la inversión que ya se concretó, haya empezado o no como interés reportado." },
+  { id: "aterrizadas_interes", nombre: "Aterrizada que empezó como interés", ayuda: "Intereses de inversión reportados por una RME que ya se concretaron." },
+  { id: "aterrizadas_directas", nombre: "Aterrizada sin interés previo", ayuda: "Inversiones que se reportaron ya concretadas, sin un interés de inversión registrado antes." },
 ];
 
 export function enUniverso(i: InterestSummary, u: Universo): boolean {
@@ -40,4 +40,11 @@ export type FiltroPDE = "" | "aprobado" | "no_aprobado";
 export function enPDE(i: InterestSummary, f: FiltroPDE) {
   if (!f) return true;
   return f === "aprobado" ? i.pipe_registro === "aprobado" : i.pipe_registro !== "aprobado";
+}
+
+export type FiltroMonto = "" | "con" | "sin";
+export const tieneMonto = (i: InterestSummary) => montoDe(i) > 0;
+export function enMonto(i: InterestSummary, f: FiltroMonto) {
+  if (!f) return true;
+  return f === "con" ? tieneMonto(i) : !tieneMonto(i);
 }

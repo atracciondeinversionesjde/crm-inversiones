@@ -74,10 +74,6 @@ export type Pesos = {
   monto_5: number; // ≥ 5 MDD
   monto_menor: number; // < 5 MDD
   monto_sin: number; // sin monto estimado
-  prioridad_maxima: number;
-  prioridad_alta: number;
-  prioridad_media: number;
-  prioridad_baja: number;
   etapa_identificado: number;
   etapa_evaluacion: number;
   etapa_acompanamiento: number;
@@ -93,7 +89,6 @@ export type Pesos = {
 
 export const PESOS_PREDETERMINADOS: Pesos = {
   monto_1000: 30, monto_300: 25, monto_100: 20, monto_25: 14, monto_5: 8, monto_menor: 4, monto_sin: 3,
-  prioridad_maxima: 25, prioridad_alta: 15, prioridad_media: 7, prioridad_baja: 0,
   etapa_identificado: 5, etapa_evaluacion: 8, etapa_acompanamiento: 12, etapa_decision: 10,
   plan_mexico: 5, pde_registrado: 0, turno_jde: 10, fecha_proxima: 15, tareas_vencidas: 5, movimiento_reciente: 5, frio: -8,
 };
@@ -105,13 +100,6 @@ export const PESOS_DESCRIPCION: { grupo: string; campos: { clave: keyof Pesos; n
       { clave: "monto_1000", nombre: "1,000 MDD o más" }, { clave: "monto_300", nombre: "300 a 999 MDD" },
       { clave: "monto_100", nombre: "100 a 299 MDD" }, { clave: "monto_25", nombre: "25 a 99 MDD" },
       { clave: "monto_5", nombre: "5 a 24 MDD" }, { clave: "monto_menor", nombre: "Menos de 5 MDD" }, { clave: "monto_sin", nombre: "Sin monto estimado" },
-    ],
-  },
-  {
-    grupo: "Prioridad que marca el equipo",
-    campos: [
-      { clave: "prioridad_maxima", nombre: "Máxima" }, { clave: "prioridad_alta", nombre: "Alta" },
-      { clave: "prioridad_media", nombre: "Media" }, { clave: "prioridad_baja", nombre: "Baja" },
     ],
   },
   {
@@ -153,10 +141,6 @@ export function puntaje(i: InterestSummary, pesos: Pesos = PESOS_PREDETERMINADOS
   else if (m > 0) add(w.monto_menor, `Monto ${mdd(m)}`);
   else add(w.monto_sin, "Monto sin estimar");
 
-  if (i.prioridad_manual === "maxima") add(w.prioridad_maxima, "Prioridad Máxima");
-  else if (i.prioridad_manual === "alta") add(w.prioridad_alta, "Prioridad Alta");
-  else if (i.prioridad_manual === "media") add(w.prioridad_media, "Prioridad Media");
-  else if (i.prioridad_manual === "baja") add(w.prioridad_baja, "Prioridad Baja");
 
   const pe: Record<Exclude<Etapa, "aterrizado">, number> = {
     identificado: w.etapa_identificado, evaluacion: w.etapa_evaluacion, acompanamiento: w.etapa_acompanamiento, decision: w.etapa_decision,
