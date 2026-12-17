@@ -4,7 +4,7 @@ import type { Contacto, Miembro } from "@/lib/tipos";
 import { ContactosActor } from "./Contactos";
 import { actualizarActor, actualizarCC, actualizarMiembro, agregarActor, agregarCorreo, agregarMiembro, quitarCorreo } from "./acciones";
 
-type Actor = { id: string; nombre: string; tipo: string; correo: string | null; region: string | null; prefijo_ref: string | null; pais: string | null };
+type Actor = { id: string; nombre: string; tipo: string; correo: string | null; region: string | null; prefijo_ref: string | null; pais: string | null; siglas?: string | null };
 type CC = { region: string; descripcion: string | null; cc: string[] };
 
 const REGIONES: Record<string, string> = {
@@ -40,17 +40,20 @@ export function Admin({
       setMsg(r.error ? { ok: false, t: r.error } : { ok: true, t: exito });
     });
 
-  const actoresFiltrados = useMemo(
-    () =>
-      actores.filter(
-        (a) =>
-          !filtroActor ||
-          `${a.nombre} ${a.prefijo_ref ?? ""} ${a.pais ?? ""} ${contactos.filter((c) => c.actor_id === a.id).map((c) => `${c.nombre} ${c.correo ?? ""} ${c.puesto ?? ""}`).join(" ")}`
-            .toLowerCase()
-            .includes(filtroActor.toLowerCase()),
-      ),
-    [actores, filtroActor, contactos],
-  );
+  // Busca en la organización (nombre, siglas, correo) y en sus contactos (nombre, correo, puesto y notas, que traen sector y etiquetas), sin importar acentos
+  const actoresFiltrados = useMemo(() => {
+    const sa = (s: string) => s.normalize("NFD").replace(/[\u0300-\u036f]/g, "").toLowerCase();
+    const f = sa(filtroActor.trim());
+    if (!f) return actores;
+    return actores.filter((a) =>
+      sa(
+        `${a.nombre} ${a.siglas ?? ""} ${a.correo ?? ""} ${a.prefijo_ref ?? ""} ${a.pais ?? ""} ${contactos
+          .filter((c) => c.actor_id === a.id)
+          .map((c) => `${c.nombre} ${c.correo ?? ""} ${c.puesto ?? ""} ${c.notas ?? ""}`)
+          .join(" ")}`,
+      ).includes(f),
+    );
+  }, [actores, filtroActor, contactos]);
 
   return (
     <div className="space-y-5 max-w-5xl">
@@ -148,7 +151,7 @@ export function Admin({
             <h2 className="font-bold">Directorio ({actores.length} organizaciones · {contactos.length} contactos)</h2>
             <p className="text-[12.5px] text-ink-3">RMEs, dependencias, SEDECOs y cámaras. Cada organización puede tener varios contactos con su puesto y notas. El correo general se usa en los borradores.</p>
           </div>
-          <input className="input !w-64 ml-auto" placeholder="Filtrar…" value={filtroActor} onChange={(e) => setFiltroActor(e.target.value)} />
+          <input className="input !w-64 ml-auto" placeholder="Buscar persona, correo, institución o sector…" value={filtroActor} onChange={(e) => setFiltroActor(e.target.value)} />
         </div>
         <div className="overflow-x-auto max-h-[480px] overflow-y-auto">
           <table className="tabla min-w-[760px]">
@@ -159,6 +162,7 @@ export function Admin({
                 <tr>
                   <td className="font-semibold text-[13px]">
                     <button className="hover:underline text-left" onClick={() => setAbierto(abierto === a.id ? null : a.id)}>{abierto === a.id ? "▾" : "▸"} {a.nombre}</button>
+                    {a.siglas && a.siglas !== a.nombre && <div className="text-[11.5px] font-normal text-ink-3">{a.siglas}</div>}
                   </td>
                   <td>
                     <button className="chip hover:underline" onClick={() => setAbierto(abierto === a.id ? null : a.id)}>{contactosDe(a.id).length}</button>

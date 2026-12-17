@@ -7,7 +7,7 @@ export default async function PaginaAdmin() {
   const [{ data: equipo }, { data: correos }, { data: actores }, { data: cc }, { data: contactos }, { count: sinResumen }] = await Promise.all([
     supabase.from("team_members").select("*").order("nombre"),
     supabase.from("allowed_emails").select("email, member_id").order("email"),
-    supabase.from("actors").select("id, nombre, tipo, correo, region, prefijo_ref, pais").order("tipo").order("nombre"),
+    supabase.from("actors").select("id, nombre, siglas, tipo, correo, region, prefijo_ref, pais").order("tipo").order("nombre"),
     supabase.from("cc_rules").select("*").order("region"),
     supabase.from("contactos").select("*").order("nombre"),
     supabase.from("interests").select("id", { count: "exact", head: true }).is("resumen_ejecutivo", null).neq("estatus", "descartado"),
