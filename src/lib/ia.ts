@@ -138,16 +138,38 @@ export type Extraccion = z.infer<typeof EsquemaExtraccionNormal>;
  * y normalizarExtraccion() los convierte a null.
  */
 const T = (d: string) => z.string().describe(`${d} Cadena vacía si no aparece.`);
+/*
+ * La API compila el esquema en una gramática con un límite de tamaño. Las opciones cerradas
+ * (enums) y los campos que admiten null la hacen crecer mucho, sobre todo dentro de listas,
+ * así que aquí se piden como texto libre con las opciones en la descripción, y
+ * normalizarExtraccion() las valida y pone un valor por omisión si la respuesta no coincide.
+ */
+const TIPOS_DOC = ["notice_rme", "notice_eco", "whatsapp", "correo", "nota", "otro"] as const;
+const CANALES = ["oficio", "correo", "whatsapp", "llamada", "videollamada", "reunion", "nota"] as const;
+const DIRECCIONES = ["entrante", "saliente", "interno"] as const;
+const CONFIANZAS = ["alta", "media", "baja"] as const;
+const ETAPAS_IDS = ["identificado", "evaluacion", "acompanamiento", "decision", "aterrizado"] as const;
+const ESTATUS_IDS = ["activo", "dormido", "descartado"] as const;
+const ESTATUS_GESTION = ["enviada", "respondida", "atendida"] as const;
+const O = (opciones: readonly string[], d: string, vacio = false) =>
+  z.string().describe(`${d} Exactamente uno de: ${opciones.join(", ")}.${vacio ? " Cadena vacía si no aplica." : ""}`);
+function elegir<T extends string>(v: string, opciones: readonly T[]): T | null;
+function elegir<T extends string>(v: string, opciones: readonly T[], defecto: T): T;
+function elegir<T extends string>(v: string, opciones: readonly T[], defecto: T | null = null): T | null {
+  const k = (v ?? "").normalize("NFD").replace(/[\u0300-\u036f]/g, "").trim().toLowerCase();
+  return (opciones as readonly string[]).includes(k) ? (k as T) : defecto;
+}
+
 export const EsquemaExtraccion = z.object({
-  tipo_documento: z.enum(["notice_rme", "notice_eco", "whatsapp", "correo", "nota", "otro"]),
+  tipo_documento: O(TIPOS_DOC, "Tipo de material."),
   resumen_general: z.string().describe("Una o dos frases sobre qué es este material."),
   notices: z
     .array(
       z.object({
         numero: z.string().describe("Número del notice (p. ej. MBI00844, ECO/2970/2026). Para WhatsApp: 'Mensaje WA DD-MM-AAAA'. Para llamadas: 'Llamada DD-MM-AAAA'."),
         fecha: T("AAAA-MM-DD."),
-        canal: z.enum(["oficio", "correo", "whatsapp", "llamada", "videollamada", "reunion", "nota"]),
-        direccion: z.enum(["entrante", "saliente", "interno"]).describe("saliente si lo envía la JDE / Diplomacia Económica (ieg@sre.gob.mx); entrante si lo recibe."),
+        canal: O(CANALES, "Canal de la comunicación."),
+        direccion: O(DIRECCIONES, "saliente si lo envía la JDE / Diplomacia Económica (ieg@sre.gob.mx); entrante si lo recibe."),
         remitente: T("Nombre corto: 'Consulmex Mumbai', 'Embamex Vietnam', 'JDE', 'SE', 'AMSDE'…"),
         destinatarios: T("Nombres cortos de los destinatarios directos (Para), separados por coma, sin correos."),
         cc: T("Nombres cortos de quienes van en copia (CC), separados por coma, sin correos."),
@@ -176,16 +198,16 @@ export const EsquemaExtraccion = z.object({
   }),
   coincidencia: z.object({
     ref_inicial: T("Si el material pertenece a un interés existente del catálogo, su referencia inicial EXACTA del catálogo."),
-    confianza: z.enum(["alta", "media", "baja"]),
+    confianza: O(CONFIANZAS, "Confianza de la coincidencia."),
     razon: z.string(),
   }),
   intereses_adicionales: z.array(z.string()).describe("Otras empresas del mismo material que deberían registrarse como intereses separados."),
-  etapa_sugerida: z.enum(["identificado", "evaluacion", "acompanamiento", "decision", "aterrizado"]).nullable(),
-  estatus_sugerido: z.enum(["activo", "dormido", "descartado"]).nullable(),
+  etapa_sugerida: O(ETAPAS_IDS, "Etapa sugerida.", true),
+  estatus_sugerido: O(ESTATUS_IDS, "Estatus sugerido.", true),
   justificacion_etapa: T("Por qué esa etapa."),
   tareas_sugeridas: z.array(z.object({ titulo: z.string(), detalle: T("Detalle.") })).describe("Acciones concretas que la JDE debería hacer a partir de este material."),
   gestiones: z
-    .array(z.object({ actor: z.string(), descripcion: z.string(), estatus: z.enum(["enviada", "respondida", "atendida"]) }))
+    .array(z.object({ actor: z.string(), descripcion: z.string(), estatus: O(ESTATUS_GESTION, "Estado de la solicitud.") }))
     .describe("Solicitudes hechas a actores distintos de la RME (DGCP, AMSDE, SE, SEDECO X, cámaras…) que aparecen en el material, y si ya fueron respondidas."),
   notas: T("Dudas, ambigüedades o datos que conviene verificar."),
   es_tema_inversion: z.boolean().describe("true si el material trata de un interés o proyecto de inversión (o de su seguimiento); false si es publicidad, un aviso automático, un tema ajeno, etc."),
@@ -212,7 +234,11 @@ const num = (v: number) => (typeof v === "number" && isFinite(v) && v > 0 ? v : 
 export function normalizarExtraccion(e: z.infer<typeof EsquemaExtraccion>): Extraccion {
   return {
     ...e,
-    notices: e.notices.map((n) => ({ ...n, fecha: nulo(n.fecha), remitente: nulo(n.remitente), destinatarios: nulo(n.destinatarios), cc: nulo(n.cc), asunto: nulo(n.asunto) })),
+    tipo_documento: elegir(e.tipo_documento, TIPOS_DOC, "otro"),
+    etapa_sugerida: elegir(e.etapa_sugerida, ETAPAS_IDS),
+    estatus_sugerido: elegir(e.estatus_sugerido, ESTATUS_IDS),
+    gestiones: e.gestiones.map((g) => ({ ...g, estatus: elegir(g.estatus, ESTATUS_GESTION, "enviada") })),
+    notices: e.notices.map((n) => ({ ...n, canal: elegir(n.canal, CANALES, "correo"), direccion: elegir(n.direccion, DIRECCIONES, "entrante"), fecha: nulo(n.fecha), remitente: nulo(n.remitente), destinatarios: nulo(n.destinatarios), cc: nulo(n.cc), asunto: nulo(n.asunto) })),
     personas: e.personas
       .filter((p) => p.nombre.trim())
       .map((p) => ({ nombre: p.nombre.trim(), organizacion: nulo(p.organizacion), cargo: nulo(p.cargo), correo: nulo(p.correo), telefono: nulo(p.telefono) })),
@@ -230,7 +256,7 @@ export function normalizarExtraccion(e: z.infer<typeof EsquemaExtraccion>): Extr
       proxima_fecha: nulo(e.interes.proxima_fecha),
       proxima_fecha_motivo: nulo(e.interes.proxima_fecha_motivo),
     },
-    coincidencia: { ...e.coincidencia, ref_inicial: nulo(e.coincidencia.ref_inicial) },
+    coincidencia: { ...e.coincidencia, confianza: elegir(e.coincidencia.confianza, CONFIANZAS, "baja"), ref_inicial: nulo(e.coincidencia.ref_inicial) },
     justificacion_etapa: nulo(e.justificacion_etapa),
     tareas_sugeridas: e.tareas_sugeridas.map((t) => ({ titulo: t.titulo, detalle: nulo(t.detalle) })),
     notas: nulo(e.notas),
@@ -250,7 +276,7 @@ Reglas:
 - En WhatsApp, identifica quién habla: el equipo de la JDE es la parte que escribe a la RME o al agregado.
 - Un correo reenviado puede traer un hilo completo: registra cada mensaje del hilo como un notice distinto, en orden cronológico, con su propio número, fecha, remitente y resumen. El reenvío en sí (la persona del equipo que manda el correo al CRM) no es un notice; solo si agrega comentarios propios, regístralos como una nota interna.
 - Si un mensaje no tiene número de notice (por ejemplo, un correo de una empresa o de una dependencia), usa como número "Correo <remitente> DD-MM-AAAA".
-- Para decidir si pertenece a un interés existente, usa primero las referencias (números de notice) y después el nombre de la empresa. Usa la referencia inicial EXACTA como aparece en el catálogo. Si no hay coincidencia clara, devuelve null.
+- Para decidir si pertenece a un interés existente, usa primero las referencias (números de notice) y después el nombre de la empresa. Usa la referencia inicial EXACTA como aparece en el catálogo. Si no hay coincidencia clara, deja la referencia vacía.
 - La etapa sugerida debe reflejar el estado del interés DESPUÉS de este material, según las definiciones de etapas. Sugiere "aterrizado" solo si la empresa confirmó o anunció la inversión.
 - Distingue destinatarios directos (Para) de copias (CC). Si una dependencia o la empresa responde con la RME en copia, la RME ya está enterada.
 
