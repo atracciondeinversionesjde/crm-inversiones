@@ -5,7 +5,7 @@ import { cargarPesos } from "@/lib/datos";
 import { fechaCorta, mdd } from "@/lib/formato";
 import { puntaje, sugerenciaEtapa, TURNO_NOMBRE, turno } from "@/lib/reglas";
 import { sesion } from "@/lib/sesion";
-import { PIPE_NOMBRE, type Documento, type Gestion, type InterestSummary, type Miembro, type Notice, type Persona, type Tarea } from "@/lib/tipos";
+import { PIPE_NOMBRE, type Documento, type Gestion, type InterestSummary, type Miembro, type Notice, type NoticeEdicion, type Persona, type Tarea } from "@/lib/tipos";
 import { Analisis } from "./Analisis";
 import { Borrador } from "./Borrador";
 import { Datos } from "./Datos";
@@ -51,6 +51,11 @@ export default async function Ficha({ params, searchParams }: PageProps<"/intere
   const { data: hermanos } = ids.length
     ? await supabase.from("notice_interests").select("notice_id, interests(id, nombre)").in("notice_id", ids).neq("interest_id", id)
     : { data: [] };
+  const { data: ediciones } = ids.length
+    ? await supabase.from("notice_ediciones").select("*, team_members(iniciales, nombre)").in("notice_id", ids).order("editado_at", { ascending: false })
+    : { data: [] };
+  const edicionesPor: Record<string, NoticeEdicion[]> = {};
+  for (const e of (ediciones ?? []) as NoticeEdicion[]) (edicionesPor[e.notice_id] ??= []).push(e);
   const relacionados = new Map<string, string>();
   for (const h of (hermanos ?? []) as unknown as { interests: { id: string; nombre: string } }[]) if (h.interests) relacionados.set(h.interests.id, h.interests.nombre);
 
@@ -157,7 +162,7 @@ export default async function Ficha({ params, searchParams }: PageProps<"/intere
 
       <div className="grid xl:grid-cols-[1.25fr_1fr] gap-4 items-start">
         <div className="space-y-4">
-          <LineaTiempo interestId={i.id} notices={notices} anexos={anexos} puedeEditar={puedeEditar} />
+          <LineaTiempo interestId={i.id} notices={notices} anexos={anexos} ediciones={edicionesPor} puedeEditar={puedeEditar} />
         </div>
         <div className="space-y-4">
           <Documentos interestId={i.id} docs={docs} puedeEditar={puedeEditar} />

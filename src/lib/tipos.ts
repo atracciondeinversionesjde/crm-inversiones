@@ -193,6 +193,17 @@ export type Notice = {
   team_members?: { iniciales: string } | null; // quién lo registró
 };
 
+/** Una edición de un notice: valor anterior y nuevo de cada campo que cambió. */
+export type NoticeEdicion = {
+  id: string;
+  notice_id: string;
+  editado_por: string | null;
+  editado_at: string;
+  motivo: string | null;
+  cambios: Record<string, { antes: unknown; despues: unknown }>;
+  team_members?: { iniciales: string; nombre: string } | null;
+};
+
 export type Gestion = {
   id: string;
   interest_id: string;

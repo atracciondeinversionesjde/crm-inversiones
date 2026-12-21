@@ -1,6 +1,7 @@
 "use server";
 import { revalidatePath } from "next/cache";
 import { requiereEditor } from "@/lib/sesion";
+import { fechaHora } from "@/lib/formato";
 import type { Etapa, Estatus, EstatusGestion } from "@/lib/tipos";
 
 function limpiar(v: FormDataEntryValue | null): string | null {
@@ -152,6 +153,48 @@ export async function agregarNotice(interestId: string, form: FormData) {
     .single();
   if (error) return { error: error.message };
   await supabase.from("notice_interests").insert({ notice_id: data.id, interest_id: interestId });
+  revalidatePath(`/intereses/${interestId}`);
+  return { ok: true };
+}
+
+function datosNotice(form: FormData) {
+  return {
+    numero: limpiar(form.get("numero")),
+    fecha: limpiar(form.get("fecha")),
+    canal: limpiar(form.get("canal")) ?? "oficio",
+    direccion: limpiar(form.get("direccion")) ?? "entrante",
+    remitente: limpiar(form.get("remitente")),
+    destinatarios: limpiar(form.get("destinatarios")),
+    cc: limpiar(form.get("cc")),
+    asunto: limpiar(form.get("asunto")),
+    resumen: limpiar(form.get("resumen")),
+    drive_url: limpiar(form.get("drive_url")),
+    refs: String(form.get("refs") ?? "")
+      .split(/[;,]/)
+      .map((s) => s.trim())
+      .filter(Boolean),
+  };
+}
+
+/** Edita una comunicación de la línea de tiempo; el trigger guarda el historial. */
+export async function editarNotice(noticeId: string, interestId: string, form: FormData) {
+  const { supabase } = await requiereEditor();
+  const datos = datosNotice(form);
+  if (!datos.numero) return { error: "Indica el número o una etiqueta." };
+  const { error } = await supabase.rpc("editar_notice", { p_id: noticeId, p_datos: datos, p_motivo: limpiar(form.get("motivo")) });
+  if (error) return { error: error.message };
+  revalidatePath(`/intereses/${interestId}`);
+  return { ok: true };
+}
+
+/** Regresa los campos de una edición a como estaban antes de ella (queda como una edición nueva). */
+export async function revertirEdicion(edicionId: string, interestId: string) {
+  const { supabase } = await requiereEditor();
+  const { data: ed, error: e1 } = await supabase.from("notice_ediciones").select("notice_id, editado_at, cambios").eq("id", edicionId).single();
+  if (e1 || !ed) return { error: e1?.message ?? "No se encontró la edición." };
+  const antes = Object.fromEntries(Object.entries(ed.cambios as Record<string, { antes: unknown }>).map(([k, v]) => [k, v.antes ?? null]));
+  const { error } = await supabase.rpc("editar_notice", { p_id: ed.notice_id, p_datos: antes, p_motivo: `Revierte la edición del ${fechaHora(ed.editado_at)}` });
+  if (error) return { error: error.message };
   revalidatePath(`/intereses/${interestId}`);
   return { ok: true };
 }
