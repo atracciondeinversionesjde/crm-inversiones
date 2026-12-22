@@ -1,7 +1,7 @@
 import "server-only";
 import type { SupabaseClient } from "@supabase/supabase-js";
 import { fechaCorta, fechaRef, mdd } from "./formato";
-import { ETAPA_NOMBRE, GESTION_NOMBRE, type Gestion, type InterestSummary, type Notice, type Tarea } from "./tipos";
+import { ETAPA_NOMBRE, GESTION_NOMBRE, HITO_NOMBRE, type Gestion, type InterestSummary, type Notice, type Tarea } from "./tipos";
 
 const NUMERO_OFICIAL = /^(ECO\/\d+\/\d{4}|[A-Z]{2,6}(-[A-Z]{2,4})?[-‑ ]?\d{2,6}([-./]\d{2,4})?)/i;
 
@@ -82,11 +82,17 @@ export function textoExpediente(exp: Expediente): string {
 
   l.push(`\nHISTORIAL DE COMUNICACIONES (de la más antigua a la más reciente):`);
   for (const n of exp.notices) {
-    const dir = n.direccion === "saliente" ? "ENVIADO por la JDE" : n.direccion === "interno" ? "NOTA INTERNA" : "RECIBIDO";
+    const dir =
+      n.direccion === "saliente" ? "ENVIADO por la JDE"
+      : n.direccion === "interno" ? "NOTA INTERNA"
+      : n.direccion === "terceros" ? "ENTRE TERCEROS (derivado de gestiones de la JDE; no requiere respuesta de la JDE)"
+      : n.sin_accion ? "RECIBIDO (solo informativo)"
+      : "RECIBIDO";
     const reg = n.origen !== "importacion" && n.created_at && n.created_at.slice(0, 10) !== n.fecha ? ` (registrado en el CRM el ${fechaCorta(n.created_at)})` : "";
     l.push(`- ${n.numero} | ${fechaCorta(n.fecha)}${reg} | ${dir} | ${n.canal} | ${n.remitente ?? "?"} → ${n.destinatarios ?? "?"}${n.cc ? ` | CC: ${n.cc}` : ""}`);
     if (n.asunto) l.push(`  Asunto: ${n.asunto}`);
     if (n.resumen) l.push(`  ${n.resumen.replace(/\s+/g, " ").trim()}`);
+    if (n.hito) l.push(`  LOGRO: ${HITO_NOMBRE[n.hito] ?? n.hito}`);
   }
   if (exp.gestiones.length) {
     l.push(`\nGESTIONES DE VINCULACIÓN:`);

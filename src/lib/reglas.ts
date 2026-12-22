@@ -3,8 +3,8 @@
  * Todo es determinista y explicable: cada punto y cada acción trae su razón.
  */
 import { diasEntre, hoyISO, mdd } from "./formato";
-import type { Etapa, Gestion, InterestSummary, Tarea } from "./tipos";
-import { ETAPA_ORDEN } from "./tipos";
+import type { Etapa, Gestion, Hito, InterestSummary, Tarea } from "./tipos";
+import { ETAPA_ORDEN, HITO_NOMBRE } from "./tipos";
 
 // ---------------------------------------------------------------- Umbrales
 export const UMBRALES = {
@@ -17,7 +17,7 @@ export const UMBRALES = {
   fechaProximaDias: 21, // visita/reunión próxima
 };
 
-export type Turno = "jde" | "contraparte" | "informada" | "nadie";
+export type Turno = "jde" | "contraparte" | "informada" | "sin_accion" | "nadie";
 
 const ES_RME = /^(Consulmex|Embamex|Oficina|Embajada|Consulado)/i;
 
@@ -31,7 +31,9 @@ export function rmeEnCopia(i: InterestSummary): boolean {
 }
 
 /**
- * ¿A quién le toca mover la siguiente pieza?
+ * ¿A quién le toca mover la siguiente pieza? Solo cuenta lo que la JDE recibe o envía: las
+ * comunicaciones entre terceros y las notas internas no cambian el turno (la vista ya las excluye).
+ * - "sin_accion": lo último que recibió la JDE solo informa (marcado como "No requiere acción").
  * - "informada": respondió una dependencia o la empresa con la RME en copia; la RME ya está enterada
  *   y la JDE no necesita un notice para notificarle.
  */
@@ -39,6 +41,7 @@ export function turno(i: InterestSummary): Turno {
   if (i.estatus !== "activo" || i.etapa === "aterrizado") return "nadie";
   if (!i.ultimo_notice_direccion) return "jde";
   if (i.ultimo_notice_direccion === "saliente") return "contraparte";
+  if (i.ultimo_notice_sin_accion) return "sin_accion";
   if (!ES_RME.test(i.ultimo_notice_remitente ?? "") && rmeEnCopia(i)) return "informada";
   return "jde";
 }
@@ -47,6 +50,7 @@ export const TURNO_NOMBRE: Record<Turno, string> = {
   jde: "Le toca a la JDE",
   contraparte: "Esperando a la RME / dependencia",
   informada: "Respondieron con la RME en copia: no hace falta notificarle",
+  sin_accion: "Lo último que recibió la JDE no requiere acción",
   nadie: "—",
 };
 
@@ -165,13 +169,21 @@ export function sugerenciaEtapa(
   i: InterestSummary,
   gestiones: Gestion[],
   hayReunion: boolean,
+  hitos: Hito[] = [],
 ): { etapa: Etapa; razon: string } | null {
   if (i.estatus !== "activo") return null;
   const orden = ETAPA_ORDEN[i.etapa];
+  if (orden < ETAPA_ORDEN.decision && hitos.includes("decision_empresa"))
+    return { etapa: "decision", razon: "Se registró el logro «Decisión o anuncio» de la empresa." };
+  const deAcompanamiento = hitos.find((h) => ["contacto", "reunion_agendada", "reunion_realizada", "visita", "propuesta"].includes(h));
+  if (orden < ETAPA_ORDEN.acompanamiento && deAcompanamiento)
+    return { etapa: "acompanamiento", razon: `Se registró el logro «${HITO_NOMBRE[deAcompanamiento]}».` };
   if (orden < ETAPA_ORDEN.acompanamiento && gestiones.some((g) => g.estatus !== "cancelada"))
     return { etapa: "acompanamiento", razon: "Hay gestiones con otros actores (DGCP, AMSDE, dependencias o cámaras)." };
   if (orden < ETAPA_ORDEN.acompanamiento && hayReunion)
     return { etapa: "acompanamiento", razon: "El historial registra reuniones, videollamadas o visitas." };
+  if (orden < ETAPA_ORDEN.evaluacion && hitos.includes("info_empresa"))
+    return { etapa: "evaluacion", razon: "La empresa entregó información de su proyecto." };
   if (orden < ETAPA_ORDEN.evaluacion && (i.necesidades ?? "").trim().length > 20)
     return { etapa: "evaluacion", razon: "La empresa ya planteó necesidades o solicitudes concretas." };
   return null;

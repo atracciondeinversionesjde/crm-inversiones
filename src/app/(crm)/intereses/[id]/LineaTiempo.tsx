@@ -3,23 +3,30 @@ import clsx from "clsx";
 import Link from "next/link";
 import { useState, useTransition } from "react";
 import { diaMX, fechaCorta, fechaHora, hoyISO, ORIGEN_NOMBRE } from "@/lib/formato";
-import { CANAL_NOMBRE, TIPO_COMUNICACION, tipoComunicacion, type Notice, type NoticeEdicion, type TipoComunicacion } from "@/lib/tipos";
+import { CANAL_NOMBRE, DIRECCION_NOMBRE, HITO_NOMBRE, HITOS, TIPO_COMUNICACION, tipoComunicacion, type Hito, type Notice, type NoticeEdicion, type TipoComunicacion } from "@/lib/tipos";
 import type { DocConUrl } from "./Documentos";
 import { agregarNotice, desligarNotice, editarNotice, revertirEdicion } from "./acciones";
+
+export type GestionBreve = { id: string; actor: string; fecha_envio: string | null; descripcion: string | null };
 
 export function LineaTiempo({
   interestId,
   notices,
   anexos,
   ediciones,
+  gestiones,
+  resultados,
   puedeEditar,
 }: {
   interestId: string;
   notices: Notice[];
   anexos: Record<string, DocConUrl[]>;
   ediciones: Record<string, NoticeEdicion[]>;
+  gestiones: GestionBreve[];
+  resultados: Record<string, string[]>; // notice → gestiones que lo originaron
   puedeEditar: boolean;
 }) {
+  const gestionPorId = new Map(gestiones.map((g) => [g.id, g]));
   const [abierto, setAbierto] = useState<string | null>(null);
   const [editando, setEditando] = useState<string | null>(null);
   const [errorEd, setErrorEd] = useState<string | null>(null);
@@ -95,7 +102,7 @@ export function LineaTiempo({
             })
           }
         >
-          <CamposNotice />
+          <CamposNotice gestiones={gestiones} />
           {error && <p className="text-bad text-[13px] sm:col-span-2">{error}</p>}
           <div className="sm:col-span-2 flex gap-2">
             <button className="btn btn-primary btn-sm" disabled={pendiente}>Guardar</button>
@@ -107,6 +114,8 @@ export function LineaTiempo({
       <ol className="p-4 space-y-0">
         {visibles.map((n, k) => {
           const sale = n.direccion === "saliente";
+          const terc = n.direccion === "terceros";
+          const origenes = (resultados[n.id] ?? []).map((id) => gestionPorId.get(id)).filter((g): g is GestionBreve => !!g);
           const desfase = n.fecha && n.origen !== "importacion" ? Math.round((Date.parse(diaMX(n.created_at)) - Date.parse(n.fecha)) / 86400000) : 0;
           const docsNotice = anexos[n.id] ?? [];
           const pdfNotice = docsNotice.find((d) => d.categoria === "notice");
@@ -118,7 +127,10 @@ export function LineaTiempo({
             <li key={n.id} className="relative pl-6 pb-4">
               {k < visibles.length - 1 && <span className="absolute left-[7px] top-4 bottom-0 w-px bg-line" aria-hidden />}
               <span
-                className={clsx("absolute left-0 top-1 w-[15px] h-[15px] rounded-full border-2", sale ? "bg-accent border-accent" : "bg-surface border-info")}
+                className={clsx(
+                  "absolute left-0 top-1 w-[15px] h-[15px] rounded-full border-2",
+                  n.hito ? "bg-good border-good" : sale ? "bg-accent border-accent" : terc ? "bg-surface border-ink-3 border-dashed" : "bg-surface border-info",
+                )}
                 aria-hidden
               />
               {editando === n.id ? (
@@ -134,7 +146,7 @@ export function LineaTiempo({
                   }
                 >
                   <div className="sm:col-span-2 text-[13px] font-semibold">Editar {n.numero}</div>
-                  <CamposNotice n={n} />
+                  <CamposNotice n={n} gestiones={gestiones} ligadas={resultados[n.id] ?? []} />
                   <div className="sm:col-span-2">
                     <label className="label">Motivo del cambio (opcional)</label>
                     <input name="motivo" className="input" placeholder="Corrige la fecha · Se agregó lo que dijo la empresa en la llamada…" />
@@ -151,10 +163,17 @@ export function LineaTiempo({
               <div className="flex flex-wrap items-baseline gap-x-2 gap-y-0.5">
                 <span className="font-bold">{n.numero}</span>
                 <span className="text-[12px] text-ink-3" title="Fecha del notice o de la conversación">{fechaCorta(n.fecha)}</span>
-                <span className={clsx("chip", sale ? "!bg-accent-soft !text-accent" : "!bg-info-soft !text-info")}>
-                  {sale ? "↗ Enviado" : n.direccion === "interno" ? "Nota" : "↘ Recibido"}
+                <span
+                  className={clsx("chip", sale ? "!bg-accent-soft !text-accent" : terc ? "!bg-surface-2 !text-ink-2" : "!bg-info-soft !text-info")}
+                  title={DIRECCION_NOMBRE[n.direccion]}
+                >
+                  {sale ? "↗ Enviado" : n.direccion === "interno" ? "Nota" : terc ? "⇄ Entre terceros" : "↘ Recibido"}
                 </span>
                 {n.canal !== "oficio" && <span className="chip">{CANAL_NOMBRE[n.canal]}</span>}
+                {n.hito && <span className="chip !bg-good-soft !text-good font-semibold" title="Logro del acompañamiento">★ {HITO_NOMBRE[n.hito]}</span>}
+                {n.direccion === "entrante" && n.sin_accion && (
+                  <span className="chip !bg-good-soft !text-good" title="Solo informa: no requiere acción de la JDE">✓ Sin acción</span>
+                )}
                 <span className="text-[12px] text-ink-2">
                   {n.remitente ?? "?"} → {n.destinatarios ?? "?"}
                   {n.cc && <span className="text-ink-3"> · CC: {n.cc}</span>}
@@ -180,6 +199,11 @@ export function LineaTiempo({
                   </>
                 )}
               </div>
+              {origenes.length > 0 && (
+                <div className="text-[12px] text-good mt-0.5">
+                  Resultado de la gestión: {origenes.map((g) => `${g.actor} (${fechaCorta(g.fecha_envio)})`).join(" · ")}
+                </div>
+              )}
               {n.asunto && <div className="text-[13px] font-semibold mt-0.5">{n.asunto}</div>}
               <p className={clsx("text-[13px] text-ink-2 mt-1 whitespace-pre-line", !abierto && largo && "line-clamp-4", abierto !== n.id && largo && "line-clamp-4")}>
                 {n.resumen}
@@ -251,10 +275,9 @@ export function LineaTiempo({
   );
 }
 
-const DIRECCION_NOMBRE: Record<string, string> = { entrante: "Recibido por la JDE", saliente: "Enviado por la JDE", interno: "Nota interna" };
 
 /** Campos de un notice; con `n` se llenan con sus valores actuales (para editar). */
-function CamposNotice({ n }: { n?: Notice }) {
+function CamposNotice({ n, gestiones, ligadas = [] }: { n?: Notice; gestiones: GestionBreve[]; ligadas?: string[] }) {
   return (
     <>
       <div>
@@ -305,6 +328,36 @@ function CamposNotice({ n }: { n?: Notice }) {
         <label className="label">Enlace (Drive u otro)</label>
         <input name="drive_url" className="input" placeholder="https://…" defaultValue={n?.drive_url ?? ""} />
       </div>
+      <div>
+        <label className="label">Logro (hito)</label>
+        <select name="hito" className="select" defaultValue={n?.hito ?? ""}>
+          <option value="">Sin logro</option>
+          {HITOS.map((h) => <option key={h.id} value={h.id} title={h.ayuda}>★ {h.nombre}</option>)}
+        </select>
+      </div>
+      <div className="flex items-end pb-2">
+        <label className="inline-flex items-center gap-2 text-[13px]" title="Solo aplica a lo recibido por la JDE">
+          <input type="checkbox" name="sin_accion" defaultChecked={!!n?.sin_accion} /> No requiere acción de la JDE (solo informa)
+        </label>
+      </div>
+      {gestiones.length > 0 && (
+        <fieldset className="sm:col-span-2">
+          <legend className="label">¿Es resultado de alguna gestión de la JDE?</legend>
+          <input type="hidden" name="gestiones_enviadas" value="1" />
+          <div className="max-h-40 overflow-auto rounded border border-line bg-surface p-2 space-y-1">
+            {gestiones.map((g) => (
+              <label key={g.id} className="flex items-start gap-2 text-[12.5px]">
+                <input type="checkbox" name="gestiones" value={g.id} defaultChecked={ligadas.includes(g.id)} className="mt-0.5" />
+                <span>
+                  <b>{g.actor}</b> <span className="text-ink-3">{fechaCorta(g.fecha_envio)}</span>
+                  {g.descripcion && <span className="text-ink-2"> · {g.descripcion.length > 90 ? g.descripcion.slice(0, 87) + "…" : g.descripcion}</span>}
+                </span>
+              </label>
+            ))}
+          </div>
+          <p className="text-[11.5px] text-ink-3 mt-1">Al ligarla, la gestión pasa a «Respondida».</p>
+        </fieldset>
+      )}
     </>
   );
 }
@@ -321,14 +374,18 @@ const CAMPO_NOMBRE: Record<string, string> = {
   resumen: "Resumen",
   refs: "Referencias",
   drive_url: "Enlace",
+  sin_accion: "No requiere acción",
+  hito: "Logro",
 };
 
 function valor(campo: string, v: unknown): string {
   if (v == null || v === "" || (Array.isArray(v) && !v.length)) return "(vacío)";
+  if (typeof v === "boolean") return v ? "Sí" : "No";
+  if (campo === "hito") return HITO_NOMBRE[v as Hito] ?? String(v);
   if (Array.isArray(v)) return v.join("; ");
   if (campo === "fecha") return fechaCorta(String(v));
   if (campo === "canal") return CANAL_NOMBRE[v as keyof typeof CANAL_NOMBRE] ?? String(v);
-  if (campo === "direccion") return DIRECCION_NOMBRE[String(v)] ?? String(v);
+  if (campo === "direccion") return DIRECCION_NOMBRE[v as keyof typeof DIRECCION_NOMBRE] ?? String(v);
   return String(v);
 }
 

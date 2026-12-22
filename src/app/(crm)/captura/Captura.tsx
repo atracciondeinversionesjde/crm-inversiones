@@ -4,7 +4,7 @@ import { useRouter } from "next/navigation";
 import { useRef, useState, useTransition } from "react";
 import { supabaseBrowser } from "@/lib/supabase/client";
 import { fechaCorta, mdd } from "@/lib/formato";
-import { CANAL_NOMBRE, ETAPA_NOMBRE, ETAPAS, type Etapa, type Estatus } from "@/lib/tipos";
+import { CANAL_NOMBRE, ETAPA_NOMBRE, ETAPAS, HITOS, type Etapa, type Estatus } from "@/lib/tipos";
 import { aplicarCaptura, descartarCaptura, reintentarCorreo, type NoticeAplicar } from "./acciones";
 
 type Candidato = { id: string; ref_inicial: string; nombre: string; razon: string; fuerza: number };
@@ -385,9 +385,19 @@ function Revision({
                   {Object.entries(CANAL_NOMBRE).map(([v, l]) => <option key={v} value={v}>{l}</option>)}
                 </select>
                 <select className="select !w-auto" value={n.direccion} onChange={(e) => setN(k, { direccion: e.target.value })}>
-                  <option value="entrante">Recibido</option>
+                  <option value="entrante">Recibido por la JDE</option>
                   <option value="saliente">Enviado por la JDE</option>
+                  <option value="terceros">Entre terceros</option>
                   <option value="interno">Nota interna</option>
+                </select>
+                {n.direccion === "entrante" && (
+                  <label className="inline-flex items-center gap-1 text-[12.5px]" title="Solo informa: no aparecerá en «Toca responder»">
+                    <input type="checkbox" checked={!!n.sin_accion} onChange={(e) => setN(k, { sin_accion: e.target.checked })} /> No requiere acción de la JDE
+                  </label>
+                )}
+                <select className="select !w-auto" value={n.hito ?? ""} onChange={(e) => setN(k, { hito: e.target.value || null })} aria-label="Logro">
+                  <option value="">Sin logro</option>
+                  {HITOS.map((h) => <option key={h.id} value={h.id}>★ {h.nombre}</option>)}
                 </select>
                 {n.existenteId && <span className="chip !bg-info-soft !text-info">Ya registrado: solo se ligará</span>}
               </div>
@@ -396,7 +406,12 @@ function Revision({
                 <Campo l="Destinatarios" v={n.destinatarios} on={(v) => setN(k, { destinatarios: v })} />
               </div>
               <textarea className="textarea mt-2" rows={3} value={n.resumen} onChange={(e) => setN(k, { resumen: e.target.value })} />
-              {n.refs.length > 0 && <div className="text-[12px] text-ink-3 mt-1">Ref.: {n.refs.join("; ")}</div>}
+              {(n.refs.length > 0 || n.origen_gestion) && (
+                <div className="text-[12px] text-ink-3 mt-1">
+                  {n.refs.length > 0 && <>Ref.: {n.refs.join("; ")}</>}
+                  {n.origen_gestion && <> · Resultado de la gestión: {n.origen_gestion}</>}
+                </div>
+              )}
             </div>
           ))}
         </div>

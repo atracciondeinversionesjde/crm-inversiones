@@ -12,8 +12,9 @@ import { Consolidar, type InteresBreve } from "./Consolidar";
 import { Datos } from "./Datos";
 import { Documentos, type DocConUrl } from "./Documentos";
 import { Etapas } from "./Etapas";
-import { Gestiones } from "./Gestiones";
+import { Gestiones, type ResultadoGestion } from "./Gestiones";
 import { LineaTiempo } from "./LineaTiempo";
+import { Logros } from "./Logros";
 import { Personas } from "./Personas";
 import { Resumen } from "./Resumen";
 import { Tareas } from "./Tareas";
@@ -64,6 +65,19 @@ export default async function Ficha({ params, searchParams }: PageProps<"/intere
   const { data: ediciones } = ids.length
     ? await supabase.from("notice_ediciones").select("*, team_members(iniciales, nombre)").in("notice_id", ids).order("editado_at", { ascending: false })
     : { data: [] };
+  const idsGestiones = (gestiones ?? []).map((g) => g.id as string);
+  const { data: ligas } = idsGestiones.length
+    ? await supabase.from("gestion_resultados").select("gestion_id, notice_id").in("gestion_id", idsGestiones)
+    : { data: [] };
+  const noticePorId = new Map(notices.map((n) => [n.id, n]));
+  const resultadosPorNotice: Record<string, string[]> = {};
+  const resultadosPorGestion: Record<string, ResultadoGestion[]> = {};
+  for (const l of ligas ?? []) {
+    (resultadosPorNotice[l.notice_id] ??= []).push(l.gestion_id);
+    const n = noticePorId.get(l.notice_id);
+    if (n) (resultadosPorGestion[l.gestion_id] ??= []).push({ id: n.id, numero: n.numero, fecha: n.fecha, remitente: n.remitente, resumen: n.resumen, hito: n.hito });
+  }
+  for (const k in resultadosPorGestion) resultadosPorGestion[k].sort((a, b) => (a.fecha ?? "").localeCompare(b.fecha ?? ""));
   const edicionesPor: Record<string, NoticeEdicion[]> = {};
   for (const e of (ediciones ?? []) as NoticeEdicion[]) (edicionesPor[e.notice_id] ??= []).push(e);
   const relacionados = new Map<string, string>();
@@ -86,7 +100,8 @@ export default async function Ficha({ params, searchParams }: PageProps<"/intere
   for (const d of docs) if (d.notice_id) (anexos[d.notice_id] ??= []).push(d);
 
   const hayReunion = notices.some((n) => ["videollamada", "reunion"].includes(n.canal) || /reuni[oó]n|visita|videollamada/i.test(n.resumen ?? ""));
-  let sugerida = sugerenciaEtapa(i, (gestiones ?? []) as Gestion[], hayReunion);
+  const hitosInteres = notices.map((n) => n.hito).filter((h): h is NonNullable<typeof h> => !!h);
+  let sugerida = sugerenciaEtapa(i, (gestiones ?? []) as Gestion[], hayReunion, hitosInteres);
   if (i.etapa !== "aterrizado") {
     const { data: aviso } = await supabase
       .from("inbox_items")
@@ -172,14 +187,15 @@ export default async function Ficha({ params, searchParams }: PageProps<"/intere
 
       <div className="grid xl:grid-cols-[1.25fr_1fr] gap-4 items-start">
         <div className="space-y-4">
-          <LineaTiempo interestId={i.id} notices={notices} anexos={anexos} ediciones={edicionesPor} puedeEditar={puedeEditar} />
+          <LineaTiempo interestId={i.id} notices={notices} anexos={anexos} ediciones={edicionesPor} gestiones={(gestiones ?? []) as Gestion[]} resultados={resultadosPorNotice} puedeEditar={puedeEditar} />
         </div>
         <div className="space-y-4">
+          <Logros notices={notices} gestionesConResultado={Object.keys(resultadosPorGestion).length} gestionesTotal={idsGestiones.length} />
           <Documentos interestId={i.id} docs={docs} puedeEditar={puedeEditar} />
           <Personas interestId={i.id} personas={(personas ?? []) as Persona[]} puedeEditar={puedeEditar} />
           <Analisis interestId={i.id} puedeEditar={puedeEditar} />
           <Tareas interestId={i.id} tareas={(tareas ?? []) as Tarea[]} equipo={(equipo ?? []) as Miembro[]} puedeEditar={puedeEditar} />
-          <Gestiones interestId={i.id} gestiones={(gestiones ?? []) as Gestion[]} actores={actores ?? []} puedeEditar={puedeEditar} />
+          <Gestiones interestId={i.id} gestiones={(gestiones ?? []) as Gestion[]} resultados={resultadosPorGestion} actores={actores ?? []} puedeEditar={puedeEditar} />
           <Borrador key={tipoBorrador ?? "base"} tipoInicial={tipoBorrador} interes={i} borradores={borradores ?? []} puedeEditar={puedeEditar} />
           <Datos interes={i} equipo={(equipo ?? []) as Miembro[]} actores={actores ?? []} puedeEditar={puedeEditar} />
           <Consolidar

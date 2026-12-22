@@ -3,17 +3,21 @@ import clsx from "clsx";
 import { useState, useTransition } from "react";
 import { diasEntre, fechaCorta, hoyISO } from "@/lib/formato";
 import { UMBRALES } from "@/lib/reglas";
-import { GESTION_NOMBRE, type EstatusGestion, type Gestion } from "@/lib/tipos";
+import { GESTION_NOMBRE, HITO_NOMBRE, type EstatusGestion, type Gestion, type Hito } from "@/lib/tipos";
 import { agregarGestion, cambiarGestion } from "./acciones";
+
+export type ResultadoGestion = { id: string; numero: string; fecha: string | null; remitente: string | null; resumen: string | null; hito: Hito | null };
 
 export function Gestiones({
   interestId,
   gestiones,
+  resultados,
   actores,
   puedeEditar,
 }: {
   interestId: string;
   gestiones: Gestion[];
+  resultados: Record<string, ResultadoGestion[]>;
   actores: { id: string; nombre: string; tipo: string }[];
   puedeEditar: boolean;
 }) {
@@ -102,6 +106,17 @@ export function Gestiones({
                 )}
               </div>
               {g.descripcion && <p className="text-ink-2 text-[12.5px] line-clamp-3 mt-0.5">{g.descripcion}</p>}
+              {(resultados[g.id] ?? []).length > 0 && (
+                <ul className="mt-1 ml-1 border-l-2 border-good/40 pl-2 space-y-0.5">
+                  {resultados[g.id].map((r) => (
+                    <li key={r.id} className="text-[12px]">
+                      <span className="text-good font-semibold">{r.hito ? `★ ${HITO_NOMBRE[r.hito]}` : "Resultado"}</span>
+                      <span className="text-ink-3"> · {fechaCorta(r.fecha)} · {r.remitente ?? r.numero}</span>
+                      {r.resumen && <span className="text-ink-2"> — {r.resumen.length > 140 ? r.resumen.slice(0, 137) + "…" : r.resumen}</span>}
+                    </li>
+                  ))}
+                </ul>
+              )}
             </li>
           );
         })}

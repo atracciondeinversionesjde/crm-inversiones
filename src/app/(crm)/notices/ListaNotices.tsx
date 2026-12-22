@@ -48,6 +48,7 @@ export function ListaNotices({ notices }: { notices: FilaNotice[] }) {
           <option value="">Enviados y recibidos</option>
           <option value="entrante">Recibidos</option>
           <option value="saliente">Enviados por la JDE</option>
+          <option value="terceros">Entre terceros</option>
           <option value="interno">Notas internas</option>
         </select>
         <select className="select !w-auto" value={canal} onChange={(e) => setCanal(e.target.value)} aria-label="Canal">
@@ -70,7 +71,7 @@ export function ListaNotices({ notices }: { notices: FilaNotice[] }) {
             {filas.slice(0, n).map((x) => (
               <tr key={x.id}>
                 <td className="whitespace-nowrap">
-                  <span className={clsx("inline-block w-2 h-2 rounded-full mr-1.5", x.direccion === "saliente" ? "bg-accent" : "bg-info")} aria-hidden />
+                  <span className={clsx("inline-block w-2 h-2 rounded-full mr-1.5", x.direccion === "saliente" ? "bg-accent" : x.direccion === "terceros" ? "bg-ink-3" : "bg-info")} aria-hidden />
                   {x.drive_url ? <a className="font-semibold hover:underline" href={x.drive_url} target="_blank" rel="noreferrer">{x.numero}</a> : <b>{x.numero}</b>}
                   {x.canal !== "oficio" && <div className="text-[11.5px] text-ink-3">{CANAL_NOMBRE[x.canal]}</div>}
                 </td>

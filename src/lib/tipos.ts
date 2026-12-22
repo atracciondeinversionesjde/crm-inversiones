@@ -1,7 +1,7 @@
 export type Etapa = "identificado" | "evaluacion" | "acompanamiento" | "decision" | "aterrizado";
 export type Estatus = "activo" | "dormido" | "descartado";
 export type Prioridad = "maxima" | "alta" | "media" | "baja";
-export type Direccion = "entrante" | "saliente" | "interno";
+export type Direccion = "entrante" | "saliente" | "terceros" | "interno";
 export type Canal = "oficio" | "correo" | "whatsapp" | "llamada" | "videollamada" | "reunion" | "nota";
 export type EstatusGestion = "pendiente" | "enviada" | "respondida" | "atendida" | "sin_respuesta" | "cancelada";
 export type OrigenRegistro = "interes" | "aterrizaje";
@@ -171,6 +171,10 @@ export type InterestSummary = {
   tareas_pendientes: number;
   tareas_vencidas: number;
   documentos: number;
+  ultimo_notice_sin_accion: boolean;
+  notices_terceros: number;
+  total_hitos: number;
+  ultimo_hito_fecha: string | null;
 };
 
 export type Notice = {
@@ -190,8 +194,30 @@ export type Notice = {
   archivo_path: string | null;
   origen: string;
   created_at: string;
+  sin_accion: boolean; // lo recibido solo informa: no requiere acción de la JDE
+  hito: Hito | null;
   team_members?: { iniciales: string } | null; // quién lo registró
 };
+
+export const DIRECCION_NOMBRE: Record<Direccion, string> = {
+  entrante: "Recibido por la JDE",
+  saliente: "Enviado por la JDE",
+  terceros: "Entre terceros (la JDE no es destinataria)",
+  interno: "Nota interna",
+};
+
+/** Logros del acompañamiento: resultados concretos de las gestiones de la JDE. */
+export type Hito = "contacto" | "reunion_agendada" | "reunion_realizada" | "visita" | "info_empresa" | "propuesta" | "decision_empresa";
+export const HITOS: { id: Hito; nombre: string; ayuda: string }[] = [
+  { id: "contacto", nombre: "Contacto establecido", ayuda: "Una SEDECO, dependencia, cámara o parque industrial contactó directamente a la empresa." },
+  { id: "reunion_agendada", nombre: "Reunión agendada", ayuda: "Se propuso o confirmó una reunión, videollamada o visita con la empresa." },
+  { id: "reunion_realizada", nombre: "Reunión realizada", ayuda: "La reunión o videollamada con la empresa ya ocurrió." },
+  { id: "visita", nombre: "Visita a México", ayuda: "La empresa visitó México, un estado o un sitio." },
+  { id: "info_empresa", nombre: "La empresa entregó información", ayuda: "Ficha técnica, requerimientos, formularios o datos del proyecto." },
+  { id: "propuesta", nombre: "Propuesta a la empresa", ayuda: "Se le presentaron sitios, naves, parques, incentivos o una oferta concreta." },
+  { id: "decision_empresa", nombre: "Decisión o anuncio", ayuda: "La empresa eligió ubicación, anunció o confirmó la inversión." },
+];
+export const HITO_NOMBRE = Object.fromEntries(HITOS.map((h) => [h.id, h.nombre])) as Record<Hito, string>;
 
 /** Una edición de un notice: valor anterior y nuevo de cada campo que cambió. */
 export type NoticeEdicion = {
@@ -284,11 +310,12 @@ export type Contacto = { id: string; actor_id: string; nombre: string; puesto: s
 export type Persona = { id: string; interest_id: string; nombre: string; organizacion: string | null; cargo: string | null; correo: string | null; telefono: string | null; notas: string | null; created_at: string };
 
 /** Tipos de comunicación para filtrar la línea de tiempo */
-export type TipoComunicacion = "eco" | "rme" | "otros" | "whatsapp" | "llamada" | "nota";
+export type TipoComunicacion = "eco" | "rme" | "otros" | "terceros" | "whatsapp" | "llamada" | "nota";
 export const TIPO_COMUNICACION: { id: TipoComunicacion; nombre: string; ayuda: string }[] = [
   { id: "eco", nombre: "ECO (JDE)", ayuda: "Notices y correos enviados por la JDE" },
   { id: "rme", nombre: "Notices de RME", ayuda: "Comunicaciones de embajadas, consulados y oficinas" },
-  { id: "otros", nombre: "Dependencias y empresas", ayuda: "SE, SEDECOs, DGCP, AMSDE, cámaras, la empresa…" },
+  { id: "otros", nombre: "Dependencias y empresas", ayuda: "SE, SEDECOs, DGCP, AMSDE, cámaras, la empresa… escribiéndole a la JDE" },
+  { id: "terceros", nombre: "Entre terceros", ayuda: "Comunicaciones entre otros actores derivadas de las gestiones de la JDE (p. ej. SEDECO ↔ empresa)" },
   { id: "whatsapp", nombre: "WhatsApp", ayuda: "Mensajes de WhatsApp" },
   { id: "llamada", nombre: "Llamadas y reuniones", ayuda: "Llamadas, videollamadas y reuniones" },
   { id: "nota", nombre: "Notas internas", ayuda: "Notas del equipo y reenvíos internos" },
@@ -298,6 +325,7 @@ export function tipoComunicacion(n: { canal: Canal; direccion: Direccion; remite
   if (n.canal === "whatsapp") return "whatsapp";
   if (n.canal === "llamada" || n.canal === "videollamada" || n.canal === "reunion") return "llamada";
   if (n.direccion === "saliente") return "eco";
+  if (n.direccion === "terceros") return "terceros";
   const r = (n.remitente ?? "").trim();
   if (/^(Consulmex|Embamex|Oficina|Embajada|Consulado)/i.test(r)) return "rme";
   if (!r && /^[A-Z]{2,6}[-‑ ]?\d/i.test(n.numero) && !/^ECO/i.test(n.numero)) return "rme";

@@ -37,7 +37,7 @@ export function ListaIntereses({ intereses, inicial, pesos }: { intereses: Inter
         if (estatus && i.estatus !== estatus) return false;
         if (sector && !(i.sector ?? "").includes(sector)) return false;
         if (rme && i.rme_nombre !== rme) return false;
-        if (turnoF && turno(i) !== turnoF) return false;
+        if (turnoF && (turnoF === "contraparte" ? turno(i) === "jde" || turno(i) === "nadie" : turno(i) !== turnoF)) return false;
         if (saludF && salud(i) !== saludF) return false;
         if (t) {
           const hay = [i.nombre, i.ref_inicial, i.rme_nombre, i.pais, i.sector, i.descripcion_corta, i.ultimo_notice_numero]
@@ -131,7 +131,7 @@ export function ListaIntereses({ intereses, inicial, pesos }: { intereses: Inter
         <select className="select !w-auto" value={turnoF} onChange={(e) => setTurnoF(e.target.value)} aria-label="Turno">
           <option value="">Cualquier turno</option>
           <option value="jde">Le toca a la JDE</option>
-          <option value="contraparte">Esperando a otros</option>
+          <option value="contraparte">Nada pendiente de la JDE</option>
         </select>
         <select className="select !w-auto" value={saludF} onChange={(e) => setSaludF(e.target.value)} aria-label="Ritmo">
           <option value="">Cualquier ritmo</option>

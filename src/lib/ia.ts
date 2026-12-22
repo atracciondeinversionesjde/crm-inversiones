@@ -82,7 +82,10 @@ const EsquemaExtraccionNormal = z.object({
         numero: z.string().describe("Número del notice (p. ej. MBI00844, ECO/2970/2026). Para WhatsApp: 'Mensaje WA DD-MM-AAAA'. Para llamadas: 'Llamada DD-MM-AAAA'."),
         fecha: z.string().nullable().describe("AAAA-MM-DD"),
         canal: z.enum(["oficio", "correo", "whatsapp", "llamada", "videollamada", "reunion", "nota"]),
-        direccion: z.enum(["entrante", "saliente", "interno"]).describe("saliente si lo envía la JDE / Diplomacia Económica (ieg@sre.gob.mx); entrante si lo recibe."),
+        direccion: z.enum(["entrante", "saliente", "terceros", "interno"]),
+        sin_accion: z.boolean(),
+        hito: z.enum(["contacto", "reunion_agendada", "reunion_realizada", "visita", "info_empresa", "propuesta", "decision_empresa"]).nullable(),
+        origen_gestion: z.string().nullable(),
         remitente: z.string().nullable().describe("Nombre corto: 'Consulmex Mumbai', 'Embamex Vietnam', 'JDE', 'SE', 'AMSDE'…"),
         destinatarios: z.string().nullable().describe("Nombres cortos separados por coma, sin correos."),
         cc: z.string().nullable(),
@@ -146,7 +149,8 @@ const T = (d: string) => z.string().describe(`${d} Cadena vacía si no aparece.`
  */
 const TIPOS_DOC = ["notice_rme", "notice_eco", "whatsapp", "correo", "nota", "otro"] as const;
 const CANALES = ["oficio", "correo", "whatsapp", "llamada", "videollamada", "reunion", "nota"] as const;
-const DIRECCIONES = ["entrante", "saliente", "interno"] as const;
+const DIRECCIONES = ["entrante", "saliente", "terceros", "interno"] as const;
+const HITOS_IDS = ["contacto", "reunion_agendada", "reunion_realizada", "visita", "info_empresa", "propuesta", "decision_empresa"] as const;
 const CONFIANZAS = ["alta", "media", "baja"] as const;
 const ETAPAS_IDS = ["identificado", "evaluacion", "acompanamiento", "decision", "aterrizado"] as const;
 const ESTATUS_IDS = ["activo", "dormido", "descartado"] as const;
@@ -169,7 +173,13 @@ export const EsquemaExtraccion = z.object({
         numero: z.string().describe("Número del notice (p. ej. MBI00844, ECO/2970/2026). Para WhatsApp: 'Mensaje WA DD-MM-AAAA'. Para llamadas: 'Llamada DD-MM-AAAA'."),
         fecha: T("AAAA-MM-DD."),
         canal: O(CANALES, "Canal de la comunicación."),
-        direccion: O(DIRECCIONES, "saliente si lo envía la JDE / Diplomacia Económica (ieg@sre.gob.mx); entrante si lo recibe."),
+        direccion: O(
+          DIRECCIONES,
+          "saliente si lo envía la JDE / Diplomacia Económica (ieg@sre.gob.mx); entrante si va dirigido a la JDE (en Para); terceros si es entre otros actores y la JDE no es destinataria directa (va en copia o no aparece), p. ej. una SEDECO escribiéndole a la empresa; interno si es una nota del equipo.",
+        ),
+        sin_accion: z.boolean().describe("Solo para entrante: true si únicamente informa o agradece y no pide nada a la JDE; false si pide algo o espera respuesta. false en los demás casos."),
+        hito: O(HITOS_IDS, "Logro que representa esta comunicación, si lo hay: contacto (una SEDECO, dependencia, cámara o parque contactó a la empresa), reunion_agendada, reunion_realizada, visita (la empresa visitó México o un sitio), info_empresa (la empresa entregó ficha, requerimientos o datos), propuesta (se le presentaron sitios, naves, incentivos u oferta), decision_empresa (eligió ubicación o anunció la inversión).", true),
+        origen_gestion: T("Si esta comunicación es resultado de una gestión previa de la JDE, el número del notice de la JDE que la originó (p. ej. ECO/2992/2026) o, si no se sabe, el actor al que la JDE se lo pidió (DGCP, AMSDE, SE…)."),
         remitente: T("Nombre corto: 'Consulmex Mumbai', 'Embamex Vietnam', 'JDE', 'SE', 'AMSDE'…"),
         destinatarios: T("Nombres cortos de los destinatarios directos (Para), separados por coma, sin correos."),
         cc: T("Nombres cortos de quienes van en copia (CC), separados por coma, sin correos."),
@@ -238,7 +248,7 @@ export function normalizarExtraccion(e: z.infer<typeof EsquemaExtraccion>): Extr
     etapa_sugerida: elegir(e.etapa_sugerida, ETAPAS_IDS),
     estatus_sugerido: elegir(e.estatus_sugerido, ESTATUS_IDS),
     gestiones: e.gestiones.map((g) => ({ ...g, estatus: elegir(g.estatus, ESTATUS_GESTION, "enviada") })),
-    notices: e.notices.map((n) => ({ ...n, canal: elegir(n.canal, CANALES, "correo"), direccion: elegir(n.direccion, DIRECCIONES, "entrante"), fecha: nulo(n.fecha), remitente: nulo(n.remitente), destinatarios: nulo(n.destinatarios), cc: nulo(n.cc), asunto: nulo(n.asunto) })),
+    notices: e.notices.map((n) => ({ ...n, canal: elegir(n.canal, CANALES, "correo"), direccion: elegir(n.direccion, DIRECCIONES, "entrante"), sin_accion: elegir(n.direccion, DIRECCIONES, "entrante") === "entrante" && !!n.sin_accion, hito: elegir(n.hito, HITOS_IDS), origen_gestion: nulo(n.origen_gestion), fecha: nulo(n.fecha), remitente: nulo(n.remitente), destinatarios: nulo(n.destinatarios), cc: nulo(n.cc), asunto: nulo(n.asunto) })),
     personas: e.personas
       .filter((p) => p.nombre.trim())
       .map((p) => ({ nombre: p.nombre.trim(), organizacion: nulo(p.organizacion), cargo: nulo(p.cargo), correo: nulo(p.correo), telefono: nulo(p.telefono) })),
@@ -279,6 +289,10 @@ Reglas:
 - Para decidir si pertenece a un interés existente, usa primero las referencias (números de notice) y después el nombre de la empresa. Usa la referencia inicial EXACTA como aparece en el catálogo. Si no hay coincidencia clara, deja la referencia vacía.
 - La etapa sugerida debe reflejar el estado del interés DESPUÉS de este material, según las definiciones de etapas. Sugiere "aterrizado" solo si la empresa confirmó o anunció la inversión.
 - Distingue destinatarios directos (Para) de copias (CC). Si una dependencia o la empresa responde con la RME en copia, la RME ya está enterada.
+- Dirección: "entrante" solo si el mensaje va dirigido a la JDE. Si es entre otros actores (una SEDECO o un parque escribiéndole a la empresa, la empresa respondiéndoles, una SEDECO escribiéndole a la AMSDE, la RME agradeciendo a otra área) y la JDE solo va en copia o ni aparece, es "terceros": muestra avance, pero no le pide nada a la JDE.
+- Marca sin_accion en lo recibido que solo informa o agradece ("gracias, los mantendremos informados", acuses) y no requiere que la JDE haga nada.
+- Marca un hito solo cuando hay un avance concreto del acompañamiento (contacto efectivo con la empresa, reunión propuesta o realizada, visita, información entregada por la empresa, propuesta de sitios o incentivos, decisión). Un simple reenvío o acuse no es hito.
+- En origen_gestion indica qué gestión de la JDE originó la comunicación cuando se pueda saber (por la línea "Ref.:", por el hilo o por el contexto). Cuando una gestión tuvo resultado, inclúyela también en "gestiones" con estatus "respondida" o "atendida".
 
 Catálogo de intereses existentes (referencia inicial | inversionista | RME | país | números de notice conocidos):
 ${catalogo}`;

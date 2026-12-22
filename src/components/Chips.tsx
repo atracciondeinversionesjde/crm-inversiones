@@ -51,8 +51,8 @@ export function TurnoChip({ i }: { i: InterestSummary }) {
   const t = turno(i);
   if (t === "nadie") return null;
   return (
-    <span className={clsx("chip", t === "jde" && "!bg-info-soft !text-info", t === "informada" && "!bg-good-soft !text-good")} title={TURNO_NOMBRE[t]}>
-      {t === "jde" ? "● Nos toca" : t === "informada" ? "✓ RME en copia" : "○ Esperando"}
+    <span className={clsx("chip", t === "jde" && "!bg-info-soft !text-info", (t === "informada" || t === "sin_accion") && "!bg-good-soft !text-good")} title={TURNO_NOMBRE[t]}>
+      {t === "jde" ? "● Nos toca" : t === "informada" ? "✓ RME en copia" : t === "sin_accion" ? "✓ Sin acción pendiente" : "○ Esperando"}
     </span>
   );
 }

@@ -4,9 +4,9 @@ import Link from "next/link";
 import { useMemo, useState } from "react";
 import { Barras, Columnas, type Barra } from "@/components/Barras";
 import { colorEtapa, EtapaChip, SaludChip } from "@/components/Chips";
-import { mdd, plural } from "@/lib/formato";
+import { diasEntre, fechaCorta, hoyISO, mdd, plural } from "@/lib/formato";
 import { puntaje, turno, UMBRALES, type Pesos } from "@/lib/reglas";
-import { ETAPAS, type InterestSummary } from "@/lib/tipos";
+import { ETAPAS, HITO_NOMBRE, HITOS, type Hito, type InterestSummary } from "@/lib/tipos";
 import { enMonto, enPDE, enUniverso, montoDe, tieneMonto, UNIVERSOS, type FiltroMonto, type FiltroPDE, type Universo } from "@/lib/universo";
 
 const MESES = ["ene", "feb", "mar", "abr", "may", "jun", "jul", "ago", "sep", "oct", "nov", "dic"];
@@ -23,7 +23,10 @@ function Kpi({ titulo, valor, nota, href, activo, onClick }: { titulo: string; v
   return href ? <Link href={href}>{c}</Link> : c;
 }
 
-export function Tablero({ intereses, pesos }: { intereses: InterestSummary[]; pesos: Pesos }) {
+export type LogroTablero = { noticeId: string; fecha: string | null; hito: Hito; remitente: string | null; interestId: string };
+
+export function Tablero({ intereses, pesos, logros }: { intereses: InterestSummary[]; pesos: Pesos; logros: LogroTablero[] }) {
+  const [periodo, setPeriodo] = useState(90);
   const [universo, setUniverso] = useState<Universo>("todo");
   const [pde, setPde] = useState<FiltroPDE>("");
   const [conMonto, setConMonto] = useState<FiltroMonto>("");
@@ -51,6 +54,15 @@ export function Tablero({ intereses, pesos }: { intereses: InterestSummary[]; pe
   const nosTocaTodos = seguimiento.filter((i) => turno(i) === "jde");
   const nosToca = nosTocaTodos.filter((i) => (i.dias_sin_novedad ?? 0) <= UMBRALES.responderMax).length;
   const frios = seguimiento.filter((i) => (i.dias_sin_novedad ?? 0) > UMBRALES.dormidoDias);
+
+  const idsBase = new Set(base.map((i) => i.id));
+  const nombrePorId = new Map(intereses.map((i) => [i.id, i.nombre]));
+  const hoy = hoyISO();
+  const logrosPeriodo = logros.filter((l) => idsBase.has(l.interestId) && l.fecha && diasEntre(l.fecha, hoy) <= periodo);
+  const porHito: Barra[] = HITOS.map((h) => ({ clave: h.id, etiqueta: h.nombre, valor: logrosPeriodo.filter((l) => l.hito === h.id).length, texto: "", detalle: h.ayuda }))
+    .map((b) => ({ ...b, texto: String(b.valor) }))
+    .filter((b) => b.valor > 0);
+  const interesesConLogro = new Set(logrosPeriodo.map((l) => l.interestId)).size;
 
   const fmt = (n: number, monto: number) => (medida === "conteo" ? String(n) : mdd(monto, "$0"));
   const q = new URLSearchParams();
@@ -269,6 +281,34 @@ export function Tablero({ intereses, pesos }: { intereses: InterestSummary[]; pe
           <h2 className="font-bold">Registros nuevos por mes</h2>
           <p className="text-[12px] text-ink-3 mb-3">Fecha del notice inicial (o del aterrizaje) · últimos 12 meses</p>
           <Columnas datos={porMes} titulo="Registros nuevos por mes" />
+        </section>
+        <section className="card p-4 lg:col-span-2">
+          <div className="flex flex-wrap items-baseline gap-2">
+            <h2 className="font-bold">Logros del acompañamiento</h2>
+            <select className="bg-transparent underline cursor-pointer text-[12px] text-ink-3" value={periodo} onChange={(e) => setPeriodo(Number(e.target.value))} aria-label="Periodo">
+              <option value={30}>últimos 30 días</option>
+              <option value={90}>últimos 90 días</option>
+              <option value={365}>últimos 12 meses</option>
+            </select>
+          </div>
+          <p className="text-[12px] text-ink-3 mb-3">
+            {plural(logrosPeriodo.length, "logro", "logros")} en {plural(interesesConLogro, "interés", "intereses")}: contactos, reuniones, visitas, propuestas y decisiones derivadas de las gestiones de la JDE
+          </p>
+          <div className="grid md:grid-cols-2 gap-4">
+            <Barras datos={porHito} titulo="Logros por tipo" vacio="Sin logros registrados en el periodo." />
+            <ul className="divide-y divide-line text-[12.5px]">
+              {logrosPeriodo.slice(0, 8).map((l) => (
+                <li key={`${l.noticeId}-${l.interestId}`} className="py-1.5 flex gap-2">
+                  <span className="text-ink-3 w-20 shrink-0">{fechaCorta(l.fecha)}</span>
+                  <span className="min-w-0">
+                    <Link href={`/intereses/${l.interestId}`} className="font-semibold hover:underline">{nombrePorId.get(l.interestId) ?? "—"}</Link>
+                    <span className="text-good"> · ★ {HITO_NOMBRE[l.hito]}</span>
+                    {l.remitente && <span className="text-ink-3"> · {l.remitente}</span>}
+                  </span>
+                </li>
+              ))}
+            </ul>
+          </div>
         </section>
         {!universo.startsWith("aterrizadas") && (
           <section className="card p-4 lg:col-span-2">

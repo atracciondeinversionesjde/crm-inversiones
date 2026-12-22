@@ -127,49 +127,36 @@ export async function cambiarGestion(gestionId: string, interestId: string, esta
 
 export async function agregarNotice(interestId: string, form: FormData) {
   const { supabase, miembro } = await requiereEditor();
-  const numero = limpiar(form.get("numero"));
-  if (!numero) return { error: "Indica el número o una etiqueta (p. ej. «Mensaje WA 28-11-2026»)." };
-  const refs = String(form.get("refs") ?? "")
-    .split(/[;,]/)
-    .map((s) => s.trim())
-    .filter(Boolean);
+  const datos = datosNotice(form);
+  if (!datos.numero) return { error: "Indica el número o una etiqueta (p. ej. «Mensaje WA 28-11-2026»)." };
   const { data, error } = await supabase
     .from("notices")
-    .insert({
-      numero,
-      fecha: limpiar(form.get("fecha")),
-      canal: limpiar(form.get("canal")) ?? "oficio",
-      direccion: limpiar(form.get("direccion")) ?? "entrante",
-      remitente: limpiar(form.get("remitente")),
-      destinatarios: limpiar(form.get("destinatarios")),
-      cc: limpiar(form.get("cc")),
-      asunto: limpiar(form.get("asunto")),
-      resumen: limpiar(form.get("resumen")),
-      drive_url: limpiar(form.get("drive_url")),
-      refs,
-      origen: "manual",
-      created_by: miembro.id,
-    })
+    .insert({ ...datos, canal: datos.canal, origen: "manual", created_by: miembro.id })
     .select("id")
     .single();
   if (error) return { error: error.message };
   await supabase.from("notice_interests").insert({ notice_id: data.id, interest_id: interestId });
+  const e2 = await guardarResultados(supabase, data.id, interestId, form, miembro.id);
+  if (e2) return { error: e2 };
   revalidatePath(`/intereses/${interestId}`);
   return { ok: true };
 }
 
 function datosNotice(form: FormData) {
+  const direccion = limpiar(form.get("direccion")) ?? "entrante";
   return {
     numero: limpiar(form.get("numero")),
     fecha: limpiar(form.get("fecha")),
     canal: limpiar(form.get("canal")) ?? "oficio",
-    direccion: limpiar(form.get("direccion")) ?? "entrante",
+    direccion,
     remitente: limpiar(form.get("remitente")),
     destinatarios: limpiar(form.get("destinatarios")),
     cc: limpiar(form.get("cc")),
     asunto: limpiar(form.get("asunto")),
     resumen: limpiar(form.get("resumen")),
     drive_url: limpiar(form.get("drive_url")),
+    sin_accion: direccion === "entrante" && form.get("sin_accion") === "on",
+    hito: limpiar(form.get("hito")),
     refs: String(form.get("refs") ?? "")
       .split(/[;,]/)
       .map((s) => s.trim())
@@ -179,13 +166,43 @@ function datosNotice(form: FormData) {
 
 /** Edita una comunicación de la línea de tiempo; el trigger guarda el historial. */
 export async function editarNotice(noticeId: string, interestId: string, form: FormData) {
-  const { supabase } = await requiereEditor();
+  const { supabase, miembro } = await requiereEditor();
   const datos = datosNotice(form);
   if (!datos.numero) return { error: "Indica el número o una etiqueta." };
   const { error } = await supabase.rpc("editar_notice", { p_id: noticeId, p_datos: datos, p_motivo: limpiar(form.get("motivo")) });
   if (error) return { error: error.message };
+  const e2 = await guardarResultados(supabase, noticeId, interestId, form, miembro.id);
+  if (e2) return { error: e2 };
   revalidatePath(`/intereses/${interestId}`);
   return { ok: true };
+}
+
+/** Sincroniza qué gestiones de este interés originaron la comunicación (casillas «gestiones»). */
+async function guardarResultados(
+  supabase: Awaited<ReturnType<typeof requiereEditor>>["supabase"],
+  noticeId: string,
+  interestId: string,
+  form: FormData,
+  memberId: string,
+): Promise<string | null> {
+  if (form.get("gestiones_enviadas") !== "1") return null;
+  const elegidas = new Set(form.getAll("gestiones").map(String));
+  const { data: ges } = await supabase.from("gestiones").select("id").eq("interest_id", interestId);
+  const delInteres = (ges ?? []).map((g) => g.id as string);
+  if (!delInteres.length) return null;
+  const { data: prev } = await supabase.from("gestion_resultados").select("gestion_id").eq("notice_id", noticeId).in("gestion_id", delInteres);
+  const antes = new Set((prev ?? []).map((r) => r.gestion_id as string));
+  const quitar = [...antes].filter((g) => !elegidas.has(g));
+  const poner = [...elegidas].filter((g) => !antes.has(g) && delInteres.includes(g));
+  if (quitar.length) {
+    const { error } = await supabase.from("gestion_resultados").delete().eq("notice_id", noticeId).in("gestion_id", quitar);
+    if (error) return error.message;
+  }
+  if (poner.length) {
+    const { error } = await supabase.from("gestion_resultados").insert(poner.map((g) => ({ gestion_id: g, notice_id: noticeId, created_by: memberId })));
+    if (error) return error.message;
+  }
+  return null;
 }
 
 /** Regresa los campos de una edición a como estaban antes de ella (queda como una edición nueva). */

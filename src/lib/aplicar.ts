@@ -16,6 +16,10 @@ export type NoticeAplicar = {
   asunto: string | null;
   resumen: string;
   refs: string[];
+  sin_accion?: boolean;
+  hito?: string | null;
+  /** número del notice de la JDE o actor de la gestión que originó esta comunicación */
+  origen_gestion?: string | null;
 };
 
 export type ArchivoAplicar = { path: string; nombre: string; tipo: string; tamano?: number | null };
@@ -75,6 +79,8 @@ export type Resumen = {
   personas: number;
   tareas: number;
   gestiones: number;
+  hitos: number;
+  gestionesConResultado: number;
 };
 
 const vacio = (v: unknown) => v == null || v === "" || (Array.isArray(v) && v.length === 0);
@@ -174,6 +180,7 @@ export async function aplicarAlCRM(sb: SupabaseClient, a: Aplicacion, o: Opcione
   const noticesNuevos: string[] = [];
   const noticesYaExistian: string[] = [];
   let huboEntranteNuevo = false;
+  let hitos = 0;
   for (const n of a.notices) {
     if (!n.incluir) {
       idsPorIndice.push(null);
@@ -204,6 +211,8 @@ export async function aplicarAlCRM(sb: SupabaseClient, a: Aplicacion, o: Opcione
           asunto: n.asunto,
           resumen: n.resumen,
           refs: n.refs,
+          sin_accion: n.direccion === "entrante" && !!n.sin_accion,
+          hito: n.hito || null,
           origen: a.origen,
           created_by: o.memberId,
         })
@@ -212,7 +221,8 @@ export async function aplicarAlCRM(sb: SupabaseClient, a: Aplicacion, o: Opcione
       if (error) throw new ErrorAplicar(error.message);
       noticeId = data.id as string;
       noticesNuevos.push(n.numero);
-      if (n.direccion === "entrante") huboEntranteNuevo = true;
+      if (n.direccion === "entrante" || n.direccion === "terceros") huboEntranteNuevo = true;
+      if (n.hito) hitos++;
     }
     idsPorIndice.push(noticeId);
     await sb.from("notice_interests").upsert({ notice_id: noticeId, interest_id: interestId }, { onConflict: "notice_id,interest_id", ignoreDuplicates: true });
@@ -310,6 +320,14 @@ export async function aplicarAlCRM(sb: SupabaseClient, a: Aplicacion, o: Opcione
     }
   }
 
+  // ---------------- 6b) Resultados de gestiones: liga cada comunicación nueva con la gestión que la originó
+  const gestionesConResultado = await ligarResultados(
+    sb,
+    interestId,
+    a.notices.map((n, k) => ({ n, id: idsPorIndice[k] })).filter((x): x is { n: NoticeAplicar; id: string } => !!x.id && noticesNuevos.includes(x.n.numero)),
+    o.memberId,
+  );
+
   // ---------------- 7) Personas clave del interés (sin duplicar)
   let personas = 0;
   if (a.personas?.length) {
@@ -339,5 +357,52 @@ export async function aplicarAlCRM(sb: SupabaseClient, a: Aplicacion, o: Opcione
     personas,
     tareas,
     gestiones,
+    hitos,
+    gestionesConResultado,
   };
+}
+
+const sinAcentos = (s: string) => s.normalize("NFD").replace(/[\u0300-\u036f]/g, "").toLowerCase().trim();
+
+/**
+ * Liga comunicaciones (recibidas o entre terceros) con la gestión de la JDE que las originó.
+ * 1) Si citan el notice de salida de la gestión (en "Ref." o en origen_gestion), esa gestión.
+ * 2) Si no, la gestión más reciente, anterior a la comunicación, del actor indicado en origen_gestion.
+ * Al ligar, un trigger de la base pasa la gestión a "respondida".
+ */
+export async function ligarResultados(
+  sb: SupabaseClient,
+  interestId: string,
+  items: { n: NoticeAplicar; id: string }[],
+  memberId: string | null,
+): Promise<number> {
+  const candidatos = items.filter(({ n }) => (n.direccion === "entrante" || n.direccion === "terceros") && (n.origen_gestion || n.refs?.length));
+  if (!candidatos.length) return 0;
+  const { data: ges } = await sb
+    .from("gestiones")
+    .select("id, actor, estatus, fecha_envio, notice_salida_id, notices:notice_salida_id(numero)")
+    .eq("interest_id", interestId);
+  const lista = ((ges ?? []) as unknown as { id: string; actor: string; estatus: string; fecha_envio: string | null; notice_salida_id: string | null; notices: { numero: string } | null }[]);
+  if (!lista.length) return 0;
+  const filas: { gestion_id: string; notice_id: string; created_by: string | null }[] = [];
+  for (const { n, id } of candidatos) {
+    const citas = [...(n.refs ?? []), n.origen_gestion ?? ""].map(norm).filter(Boolean);
+    const previas = lista.filter((g) => g.notice_salida_id !== id && (!n.fecha || !g.fecha_envio || g.fecha_envio <= n.fecha));
+    let elegidas = previas.filter((g) => g.notices?.numero && citas.some((c) => c === norm(g.notices!.numero)));
+    if (!elegidas.length && n.origen_gestion) {
+      const actor = sinAcentos(n.origen_gestion);
+      const delActor = previas
+        .filter((g) => {
+          const a = sinAcentos(g.actor);
+          return a.length > 2 && (actor.includes(a) || a.includes(actor));
+        })
+        .sort((x, y) => Number(["respondida", "atendida"].includes(x.estatus)) - Number(["respondida", "atendida"].includes(y.estatus)) || (y.fecha_envio ?? "").localeCompare(x.fecha_envio ?? ""));
+      if (delActor[0]) elegidas = [delActor[0]];
+    }
+    for (const g of elegidas) filas.push({ gestion_id: g.id, notice_id: id, created_by: memberId });
+  }
+  if (!filas.length) return 0;
+  const { error } = await sb.from("gestion_resultados").upsert(filas, { onConflict: "gestion_id,notice_id", ignoreDuplicates: true });
+  if (error) console.warn("No se pudieron ligar resultados de gestiones", error.message);
+  return new Set(filas.map((f) => f.gestion_id)).size;
 }
