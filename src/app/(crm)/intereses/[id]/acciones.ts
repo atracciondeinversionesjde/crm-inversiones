@@ -2,6 +2,7 @@
 import { revalidatePath } from "next/cache";
 import { requiereEditor } from "@/lib/sesion";
 import { fechaHora } from "@/lib/formato";
+import { intentarResumen } from "@/lib/resumen";
 import type { Etapa, Estatus, EstatusGestion } from "@/lib/tipos";
 
 function limpiar(v: FormDataEntryValue | null): string | null {
@@ -273,4 +274,18 @@ export async function marcarAterrizada(id: string, monto: number | null, fecha: 
   await supabase.from("interests").update({ monto_aterrizado_usd: monto, fecha_aterrizaje: fecha }).eq("id", id);
   revalidatePath(`/intereses/${id}`);
   return { ok: true };
+}
+
+/**
+ * Consolida dos intereses duplicados: todo lo de `origenId` pasa a `destinoId` y el origen se borra.
+ * La función de la base guarda un respaldo completo; después se regenera el resumen ejecutivo.
+ */
+export async function consolidarIntereses(destinoId: string, origenId: string, motivo: string | null) {
+  const { supabase } = await requiereEditor();
+  const { data, error } = await supabase.rpc("consolidar_intereses", { p_destino: destinoId, p_origen: origenId, p_motivo: motivo?.trim() || null });
+  if (error) return { error: error.message };
+  await intentarResumen(supabase, destinoId);
+  revalidatePath(`/intereses/${destinoId}`);
+  revalidatePath("/intereses");
+  return { ok: true, resultado: data as Record<string, unknown> };
 }

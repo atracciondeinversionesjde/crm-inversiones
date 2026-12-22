@@ -1,13 +1,14 @@
 import Link from "next/link";
-import { notFound } from "next/navigation";
+import { notFound, redirect } from "next/navigation";
 import { EtapaChip, OrigenChip, SaludChip, TurnoChip } from "@/components/Chips";
 import { cargarPesos } from "@/lib/datos";
 import { fechaCorta, mdd } from "@/lib/formato";
 import { puntaje, sugerenciaEtapa, TURNO_NOMBRE, turno } from "@/lib/reglas";
 import { sesion } from "@/lib/sesion";
-import { PIPE_NOMBRE, type Documento, type Gestion, type InterestSummary, type Miembro, type Notice, type NoticeEdicion, type Persona, type Tarea } from "@/lib/tipos";
+import { PIPE_NOMBRE, type Documento, type Gestion, type InterestSummary, type Miembro, type Consolidacion, type Notice, type NoticeEdicion, type Persona, type Tarea } from "@/lib/tipos";
 import { Analisis } from "./Analisis";
 import { Borrador } from "./Borrador";
+import { Consolidar, type InteresBreve } from "./Consolidar";
 import { Datos } from "./Datos";
 import { Documentos, type DocConUrl } from "./Documentos";
 import { Etapas } from "./Etapas";
@@ -24,7 +25,12 @@ export default async function Ficha({ params, searchParams }: PageProps<"/intere
   const { supabase, puedeEditar } = await sesion();
 
   const { data: i } = await supabase.from("interest_summary").select("*").eq("id", id).maybeSingle<InterestSummary>();
-  if (!i) notFound();
+  if (!i) {
+    // Si este interés se consolidó en otro, lleva al que se conservó
+    const { data: c } = await supabase.from("consolidaciones").select("destino_id").eq("origen_id", id).order("hecho_at", { ascending: false }).limit(1).maybeSingle();
+    if (c) redirect(`/intereses/${c.destino_id}`);
+    notFound();
+  }
   i.monto_usd = i.monto_usd == null ? null : Number(i.monto_usd);
   i.monto_aterrizado_usd = i.monto_aterrizado_usd == null ? null : Number(i.monto_aterrizado_usd);
 
@@ -40,6 +46,10 @@ export default async function Ficha({ params, searchParams }: PageProps<"/intere
       supabase.from("personas").select("*").eq("interest_id", id).order("created_at"),
       cargarPesos(supabase),
     ]);
+  const [{ data: otrosIntereses }, { data: consolidaciones }] = await Promise.all([
+    supabase.from("interest_summary").select("id, ref_inicial, nombre, rme_nombre, pais, etapa, estatus, total_notices, fecha_inicio").neq("id", id).order("nombre"),
+    supabase.from("consolidaciones").select("*, team_members(iniciales, nombre)").eq("destino_id", id).order("hecho_at", { ascending: false }),
+  ]);
 
   const notices = ((rel ?? []) as unknown as { notices: Notice }[])
     .map((r) => r.notices)
@@ -172,6 +182,13 @@ export default async function Ficha({ params, searchParams }: PageProps<"/intere
           <Gestiones interestId={i.id} gestiones={(gestiones ?? []) as Gestion[]} actores={actores ?? []} puedeEditar={puedeEditar} />
           <Borrador key={tipoBorrador ?? "base"} tipoInicial={tipoBorrador} interes={i} borradores={borradores ?? []} puedeEditar={puedeEditar} />
           <Datos interes={i} equipo={(equipo ?? []) as Miembro[]} actores={actores ?? []} puedeEditar={puedeEditar} />
+          <Consolidar
+            actual={i as InteresBreve}
+            otros={(otrosIntereses ?? []) as InteresBreve[]}
+            compartidos={[...relacionados.keys()]}
+            historial={(consolidaciones ?? []) as Consolidacion[]}
+            puedeEditar={puedeEditar}
+          />
         </div>
       </div>
     </div>

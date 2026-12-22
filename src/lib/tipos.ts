@@ -204,6 +204,31 @@ export type NoticeEdicion = {
   team_members?: { iniciales: string; nombre: string } | null;
 };
 
+/** Registro de una consolidación de intereses duplicados. */
+export type Consolidacion = {
+  id: string;
+  destino_id: string;
+  origen_id: string;
+  origen_ref: string;
+  origen_nombre: string;
+  motivo: string | null;
+  resultado: {
+    notices?: number;
+    documentos?: number;
+    gestiones?: number;
+    tareas?: number;
+    personas?: number;
+    personas_repetidas?: number;
+    borradores?: number;
+    historial_etapas?: number;
+    campos_llenados?: string[];
+    etapa?: { de: string; a: string } | null;
+    estatus?: { de: string; a: string } | null;
+  };
+  hecho_at: string;
+  team_members?: { iniciales: string; nombre: string } | null;
+};
+
 export type Gestion = {
   id: string;
   interest_id: string;
