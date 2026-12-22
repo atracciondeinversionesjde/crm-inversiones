@@ -11,7 +11,6 @@ type Candidato = { id: string; ref_inicial: string; nombre: string; razon: strin
 type Existente = { numero: string; noticeId: string; intereses: string[] };
 type NoticeExt = Omit<NoticeAplicar, "incluir" | "existenteId"> & { empresas: string[] };
 type Ext = {
-  tipo_documento: string;
   resumen_general: string;
   notices: NoticeExt[];
   interes: {
