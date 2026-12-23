@@ -30,7 +30,7 @@ export async function POST(req: Request) {
           i.sector ?? "—",
           ETAPA_CORTO[i.etapa],
           i.estatus,
-          i.origen_registro === "aterrizaje" ? "aterrizada reportada directamente" : "interés reportado",
+          i.origen_registro === "aterrizaje" ? "aterrizada no reportada como interés" : "reportado como interés",
           `monto ${mdd(i.monto_usd, "s/e")}`,
           i.monto_aterrizado_usd ? `aterrizado ${mdd(i.monto_aterrizado_usd)}` : "",
           `PDE ${PIPE_NOMBRE[i.pipe_registro] ?? i.pipe_registro}`,

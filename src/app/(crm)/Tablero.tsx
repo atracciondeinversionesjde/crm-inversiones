@@ -6,8 +6,9 @@ import { Barras, Columnas, type Barra } from "@/components/Barras";
 import { colorEtapa, EtapaChip, SaludChip } from "@/components/Chips";
 import { diasEntre, fechaCorta, hoyISO, mdd, plural } from "@/lib/formato";
 import { puntaje, turno, UMBRALES, type Pesos } from "@/lib/reglas";
-import { ETAPAS, HITO_NOMBRE, HITOS, type Hito, type InterestSummary } from "@/lib/tipos";
-import { enMonto, enPDE, enUniverso, montoDe, tieneMonto, UNIVERSOS, type FiltroMonto, type FiltroPDE, type Universo } from "@/lib/universo";
+import { ETAPAS, HITO_NOMBRE, HITOS, RECONOCIMIENTOS, type Hito, type InterestSummary, type Reconocimiento } from "@/lib/tipos";
+import { FiltrosPortafolio } from "@/components/FiltrosPortafolio";
+import { describirFiltros, enFiltros, enMonto, montoDe, ORIGENES, paramsDeFiltros, reconocimientoDe, SIN_FILTROS, tieneMonto, type FiltroMonto, type Filtros } from "@/lib/universo";
 
 const MESES = ["ene", "feb", "mar", "abr", "may", "jun", "jul", "ago", "sep", "oct", "nov", "dic"];
 
@@ -25,32 +26,44 @@ function Kpi({ titulo, valor, nota, href, activo, onClick }: { titulo: string; v
 
 export type LogroTablero = { noticeId: string; fecha: string | null; hito: Hito; remitente: string | null; interestId: string };
 
-export function Tablero({ intereses, pesos, logros }: { intereses: InterestSummary[]; pesos: Pesos; logros: LogroTablero[] }) {
+export function Tablero({ intereses, pesos, logros, porRevisar = 0 }: { intereses: InterestSummary[]; pesos: Pesos; logros: LogroTablero[]; porRevisar?: number }) {
   const [periodo, setPeriodo] = useState(90);
-  const [universo, setUniverso] = useState<Universo>("todo");
-  const [pde, setPde] = useState<FiltroPDE>("");
+  const [f, setF] = useState<Filtros>(SIN_FILTROS);
   const [conMonto, setConMonto] = useState<FiltroMonto>("");
   const [sector, setSector] = useState("");
   const [rme, setRme] = useState("");
-  const [incluirInactivos, setIncluirInactivos] = useState(false);
   const [medida, setMedida] = useState<"conteo" | "monto">("monto");
 
   const sectores = useMemo(() => [...new Set(intereses.flatMap((i) => (i.sector ?? "").split(",").map((s) => s.trim())).filter(Boolean))].sort(), [intereses]);
   const rmes = useMemo(() => [...new Set(intereses.map((i) => i.rme_nombre).filter(Boolean) as string[])].sort(), [intereses]);
 
-  // Filtros comunes (sector, RME, PDE) — antes del universo, para que los indicadores respondan a ellos
-  const base = intereses.filter((i) => (!sector || (i.sector ?? "").includes(sector)) && (!rme || i.rme_nombre === rme) && enPDE(i, pde) && enMonto(i, conMonto));
+  // Contexto (sector, RME, monto): lo respetan todos los indicadores
+  const contexto = intereses.filter((i) => (!sector || (i.sector ?? "").includes(sector)) && (!rme || i.rme_nombre === rme) && enMonto(i, conMonto));
+  // Base de las tarjetas: contexto + origen + PDE; cada tarjeta fija la situación y el reconocimiento
+  const base = contexto.filter((i) => enFiltros(i, { origen: f.origen, pde: f.pde }));
   const sinMonto = (xs: InterestSummary[]) => xs.filter((i) => !tieneMonto(i)).length;
   const suma = (xs: InterestSummary[]) => xs.reduce((s, i) => s + montoDe(i), 0);
 
-  const seguimiento = base.filter((i) => enUniverso(i, "seguimiento"));
-  const reportados = base.filter((i) => enUniverso(i, "intereses"));
-  const aterrizadas = base.filter((i) => enUniverso(i, "aterrizadas"));
-  const aterrInteres = base.filter((i) => enUniverso(i, "aterrizadas_interes"));
-  const aterrDirectas = base.filter((i) => enUniverso(i, "aterrizadas_directas"));
-  const conversion = reportados.length ? Math.round((aterrInteres.length / reportados.length) * 100) : 0;
+  const seguimiento = base.filter((i) => enFiltros(i, { situacion: "seguimiento" }));
+  const aterrizadas = base.filter((i) => enFiltros(i, { situacion: "aterrizada" }));
+  const aterrRegistradas = aterrizadas.filter((i) => reconocimientoDe(i) === "registrado_pde");
+  const aterrSinRegistro = aterrizadas.filter((i) => reconocimientoDe(i) !== "registrado_pde");
+  const conCartaPendiente = aterrSinRegistro.filter((i) => reconocimientoDe(i) === "carta");
+  // Conversión: de lo reportado como interés (en el contexto y PDE elegidos), cuánto aterrizó
+  const reportados = contexto.filter((i) => enFiltros(i, { origen: "interes", pde: f.pde }));
+  const conversion = reportados.length ? Math.round((reportados.filter((i) => i.etapa === "aterrizado").length / reportados.length) * 100) : 0;
+  const elegir = (g: Partial<Filtros>) => setF({ ...f, situacion: "", reconocimiento: "", ...g });
+  const esActivo = (g: Partial<Filtros>) => (g.situacion ?? "") === f.situacion && (g.reconocimiento ?? "") === f.reconocimiento;
 
-  const universoActual = base.filter((i) => enUniverso(i, universo) && (incluirInactivos || universo === "todo" || i.estatus === "activo" || i.etapa === "aterrizado"));
+  // Matriz de lo aterrizado: origen × reconocimiento (respeta contexto y PDE, no el origen)
+  const matrizBase = contexto.filter((i) => enFiltros(i, { pde: f.pde, situacion: "aterrizada" }));
+  const celda = (origen: string | null, rec: Reconocimiento | null) => {
+    const xs = matrizBase.filter((i) => (!origen || i.origen_registro === origen) && (!rec || reconocimientoDe(i) === rec));
+    return { n: xs.length, monto: suma(xs), sinMonto: sinMonto(xs) };
+  };
+
+  const universoActual = base.filter((i) => enFiltros(i, { situacion: f.situacion, reconocimiento: f.reconocimiento }));
+  const verAterrizadas = f.situacion === "aterrizada" || !!f.reconocimiento;
   const nosTocaTodos = seguimiento.filter((i) => turno(i) === "jde");
   const nosToca = nosTocaTodos.filter((i) => (i.dias_sin_novedad ?? 0) <= UMBRALES.responderMax).length;
   const frios = seguimiento.filter((i) => (i.dias_sin_novedad ?? 0) > UMBRALES.dormidoDias);
@@ -68,9 +81,8 @@ export function Tablero({ intereses, pesos, logros }: { intereses: InterestSumma
   const q = new URLSearchParams();
   if (sector) q.set("sector", sector);
   if (rme) q.set("rme", rme);
-  if (pde) q.set("pde", pde);
   if (conMonto) q.set("monto", conMonto);
-  q.set("universo", universo);
+  paramsDeFiltros(f, q);
 
   const embudo: Barra[] = ETAPAS.map((e) => {
     const xs = universoActual.filter((i) => i.etapa === e.id);
@@ -103,8 +115,8 @@ export function Tablero({ intereses, pesos, logros }: { intereses: InterestSumma
       .sort((a, b) => b.valor - a.valor)
       .slice(0, top);
   };
-  const porSector = agrupa((i) => (i.sector ? i.sector.split(",").map((s) => s.trim()) : ["Sin sector"])).map((b) => ({ ...b, href: `/intereses?universo=${universo}&sector=${encodeURIComponent(b.clave)}` }));
-  const porRme = agrupa((i) => [i.rme_nombre ?? "Sin RME"]).map((b) => ({ ...b, href: `/intereses?universo=${universo}&rme=${encodeURIComponent(b.clave)}` }));
+  const porSector = agrupa((i) => (i.sector ? i.sector.split(",").map((s) => s.trim()) : ["Sin sector"])).map((b) => ({ ...b, href: `/intereses?${paramsDeFiltros(f)}&sector=${encodeURIComponent(b.clave)}` }));
+  const porRme = agrupa((i) => [i.rme_nombre ?? "Sin RME"]).map((b) => ({ ...b, href: `/intereses?${paramsDeFiltros(f)}&rme=${encodeURIComponent(b.clave)}` }));
   const porPais = agrupa((i) => [i.pais ?? "Sin país"]);
 
   const porMes: Barra[] = (() => {
@@ -124,7 +136,7 @@ export function Tablero({ intereses, pesos, logros }: { intereses: InterestSumma
     .sort((a, b) => (b.monto_usd ?? 0) - (a.monto_usd ?? 0))
     .slice(0, 8);
   const top = [...seguimiento].sort((a, b) => puntaje(b, pesos).total - puntaje(a, pesos).total).slice(0, 8);
-  const ultimasAterrizadas = [...aterrizadas].sort((a, b) => montoDe(b) - montoDe(a)).slice(0, 8);
+  const ultimasAterrizadas = [...universoActual].filter((i) => i.etapa === "aterrizado").sort((a, b) => montoDe(b) - montoDe(a)).slice(0, 8);
 
   return (
     <div className="space-y-5">
@@ -132,13 +144,13 @@ export function Tablero({ intereses, pesos, logros }: { intereses: InterestSumma
         <div>
           <h1 className="text-2xl font-bold">Tablero</h1>
           <p className="text-ink-2 text-sm">Intereses de inversión e inversiones aterrizadas.</p>
+          {porRevisar > 0 && (
+            <Link href="/revisar" className="inline-block mt-1 chip !bg-warn-soft !text-warn hover:underline">
+              ⚠ {plural(porRevisar, "posible error", "posibles errores")} de registro por revisar
+            </Link>
+          )}
         </div>
         <div className="flex flex-wrap gap-2 ml-auto items-center">
-          <select className="select !w-auto" value={pde} onChange={(e) => setPde(e.target.value as FiltroPDE)} aria-label="PDE">
-            <option value="">PDE: todos</option>
-            <option value="aprobado">Registrados en el PDE</option>
-            <option value="no_aprobado">No registrados en el PDE</option>
-          </select>
           <select className="select !w-auto" value={conMonto} onChange={(e) => setConMonto(e.target.value as FiltroMonto)} aria-label="Monto">
             <option value="">Con y sin monto</option>
             <option value="con">Solo con monto identificado</option>
@@ -162,59 +174,96 @@ export function Tablero({ intereses, pesos, logros }: { intereses: InterestSumma
         </div>
       </div>
 
-      {/* Respuestas rápidas */}
-      <div className="grid grid-cols-2 lg:grid-cols-4 gap-3">
+      <div className="card p-3 space-y-2">
+        <FiltrosPortafolio f={f} on={setF} />
+        <p className="text-[12.5px] text-ink-3">
+          <b className="text-ink">{describirFiltros(f)}</b> · {plural(universoActual.length, "registro", "registros")} · <b className="text-ink">{mdd(suma(universoActual), "$0")}</b>
+          {sinMonto(universoActual) > 0 && (
+            <>
+              {" "}· <a className="text-warn underline" href={`/intereses?${paramsDeFiltros(f)}&monto=sin`}>{sinMonto(universoActual)} sin monto identificado</a> (no se suman)
+            </>
+          )}
+          {" "}· <Link className="text-accent hover:underline" href={`/intereses?${q}`}>ver la lista</Link>
+        </p>
+      </div>
+
+      {/* Respuestas rápidas: cada tarjeta es un filtro */}
+      <div className="grid grid-cols-2 lg:grid-cols-5 gap-3">
         <Kpi
-          titulo="Intereses activos (aún sin aterrizar)"
+          titulo="Portafolio total"
+          valor={mdd(suma(base), "$0")}
+          nota={<>{plural(base.length, "registro", "registros")} de cualquier situación{sinMonto(base) ? <> · <b className="text-warn">{sinMonto(base)} sin monto</b></> : null}</>}
+          onClick={() => elegir({})}
+          activo={esActivo({})}
+        />
+        <Kpi
+          titulo="En seguimiento (sin aterrizar)"
           valor={mdd(suma(seguimiento), "$0")}
-          nota={<>{plural(seguimiento.length, "interés", "intereses")} · <b className="text-warn">{sinMonto(seguimiento)} sin monto identificado</b> (no suman)</>}
-          onClick={() => setUniverso("seguimiento")}
-          activo={universo === "seguimiento"}
+          nota={<>{plural(seguimiento.length, "interés activo", "intereses activos")} · <b className="text-warn">{sinMonto(seguimiento)} sin monto</b> (no suman)</>}
+          onClick={() => elegir({ situacion: "seguimiento" })}
+          activo={esActivo({ situacion: "seguimiento" })}
         />
         <Kpi
-          titulo="Toda la inversión aterrizada"
+          titulo="Inversión aterrizada"
           valor={mdd(suma(aterrizadas), "$0")}
-          nota={<>{plural(aterrizadas.length, "inversión", "inversiones")}{sinMonto(aterrizadas) ? <> · <b className="text-warn">{sinMonto(aterrizadas)} sin monto</b></> : null}</>}
-          onClick={() => setUniverso("aterrizadas")}
-          activo={universo === "aterrizadas"}
+          nota={<>{plural(aterrizadas.length, "inversión", "inversiones")} · {conversion}% de lo reportado como interés ya aterrizó</>}
+          onClick={() => elegir({ situacion: "aterrizada" })}
+          activo={esActivo({ situacion: "aterrizada" })}
         />
         <Kpi
-          titulo="Aterrizada que empezó como interés"
-          valor={mdd(suma(aterrInteres), "$0")}
-          nota={<>{plural(aterrInteres.length, "interés", "intereses")} · {conversion}% de los {reportados.length} intereses reportados ya aterrizó</>}
-          onClick={() => setUniverso("aterrizadas_interes")}
-          activo={universo === "aterrizadas_interes"}
+          titulo="Aterrizada registrada en el PDE"
+          valor={mdd(suma(aterrRegistradas), "$0")}
+          nota={`${plural(aterrRegistradas.length, "inversión", "inversiones")} con carta de reconocimiento y registro`}
+          onClick={() => elegir({ situacion: "aterrizada", reconocimiento: "registrado_pde" })}
+          activo={esActivo({ situacion: "aterrizada", reconocimiento: "registrado_pde" })}
         />
         <Kpi
-          titulo="Aterrizada sin interés previo"
-          valor={mdd(suma(aterrDirectas), "$0")}
-          nota={`${plural(aterrDirectas.length, "inversión", "inversiones")} que se reportaron ya concretadas`}
-          onClick={() => setUniverso("aterrizadas_directas")}
-          activo={universo === "aterrizadas_directas"}
+          titulo="Aterrizada sin registro en el PDE"
+          valor={mdd(suma(aterrSinRegistro), "$0")}
+          nota={<><b className="text-good">{conCartaPendiente.length} con carta</b>, falta registrarlas · {aterrSinRegistro.length - conCartaPendiente.length} sin carta</>}
+          onClick={() => elegir({ situacion: "aterrizada", reconocimiento: "sin_registro" })}
+          activo={esActivo({ situacion: "aterrizada", reconocimiento: "sin_registro" })}
         />
       </div>
 
-      <div className="card p-3 flex flex-wrap items-center gap-2">
-        <span className="text-[12.5px] font-semibold text-ink-2 mr-1">Ver:</span>
-        {UNIVERSOS.map((u) => (
-          <button key={u.id} title={u.ayuda} onClick={() => setUniverso(u.id)} className={clsx("btn btn-sm", universo === u.id && "!bg-accent !text-accent-text !border-accent")}>
-            {u.nombre}
-          </button>
-        ))}
-        {universo !== "todo" && universo !== "aterrizadas" && universo !== "aterrizadas_interes" && universo !== "aterrizadas_directas" && (
-          <label className="text-[12.5px] text-ink-2 inline-flex items-center gap-1.5 ml-auto">
-            <input type="checkbox" checked={incluirInactivos} onChange={(e) => setIncluirInactivos(e.target.checked)} /> Incluir dormidos y descartados
-          </label>
-        )}
-        <span className="text-[12.5px] text-ink-3 w-full">
-          {UNIVERSOS.find((u) => u.id === universo)?.ayuda} · <b className="text-ink">{plural(universoActual.length, "registro", "registros")}</b> · <b className="text-ink">{mdd(suma(universoActual), "$0")}</b>
-          {sinMonto(universoActual) > 0 && (
-            <>
-              {" "}· <a className="text-warn underline" href={`/intereses?universo=${universo}&monto=sin`}>{sinMonto(universoActual)} sin monto identificado</a> (no se suman)
-            </>
-          )}
-        </span>
-      </div>
+      <section className="card p-4">
+        <h2 className="font-bold">Inversión aterrizada: origen y reconocimiento</h2>
+        <p className="text-[12px] text-ink-3 mb-3">Número de inversiones y monto · clic en una celda para filtrar el tablero · el reconocimiento en el PDE requiere carta de la empresa o de la SEDECO</p>
+        <div className="overflow-x-auto">
+          <table className="w-full text-[13px] min-w-[560px]">
+            <thead>
+              <tr className="text-left text-[12px] text-ink-2">
+                <th className="py-1.5 pr-2 font-semibold"></th>
+                {RECONOCIMIENTOS.map((r) => <th key={r.id} className="py-1.5 px-2 font-semibold" title={r.ayuda}>{r.nombre}</th>)}
+                <th className="py-1.5 px-2 font-semibold">Total</th>
+              </tr>
+            </thead>
+            <tbody>
+              {[...ORIGENES.map((o) => ({ id: o.id as string | null, nombre: o.nombre, ayuda: o.ayuda })), { id: null, nombre: "Total", ayuda: "" }].map((o) => (
+                <tr key={o.id ?? "total"} className={clsx("border-t border-line", !o.id && "font-semibold")}>
+                  <th className="py-2 pr-2 text-left font-semibold" title={o.ayuda}>{o.nombre}</th>
+                  {[...RECONOCIMIENTOS.map((r) => r.id as Reconocimiento | null), null].map((rec) => {
+                    const c = celda(o.id, rec);
+                    const g: Partial<Filtros> = { origen: (o.id ?? "") as Filtros["origen"], situacion: "aterrizada", reconocimiento: (rec ?? "") as Filtros["reconocimiento"] };
+                    const on = f.origen === (g.origen ?? "") && f.situacion === "aterrizada" && f.reconocimiento === (g.reconocimiento ?? "");
+                    return (
+                      <td key={rec ?? "t"} className="py-1 px-1">
+                        <button
+                          onClick={() => setF({ ...f, ...g } as Filtros)}
+                          className={clsx("w-full text-left rounded-md px-2 py-1.5 hover:bg-surface-2", on && "ring-2 ring-accent", rec === "carta" && c.n > 0 && "bg-good-soft")}
+                        >
+                          <span className="num font-bold">{mdd(c.monto, "$0")}</span>
+                          <span className="block text-[11.5px] text-ink-3">{plural(c.n, "inversión", "inversiones")}{c.sinMonto ? ` · ${c.sinMonto} sin monto` : ""}</span>
+                        </button>
+                      </td>
+                    );
+                  })}
+                </tr>
+              ))}
+            </tbody>
+          </table>
+        </div>
+      </section>
 
       <div className="grid lg:grid-cols-2 gap-4">
         <section className="card p-4">
@@ -230,15 +279,15 @@ export function Tablero({ intereses, pesos, logros }: { intereses: InterestSumma
             </Link>
           </div>
         </section>
-        {universo.startsWith("aterrizadas") ? (
+        {verAterrizadas ? (
           <section className="card p-4">
             <h2 className="font-bold">Inversiones aterrizadas más grandes</h2>
             <p className="text-[12px] text-ink-3 mb-3">Por monto aterrizado</p>
             <ul className="divide-y divide-line">
-              {ultimasAterrizadas.filter((i) => enUniverso(i, universo)).map((i) => (
+              {ultimasAterrizadas.map((i) => (
                 <li key={i.id} className="py-2 flex items-center gap-2">
                   <Link href={`/intereses/${i.id}`} className="font-semibold hover:underline truncate flex-1">{i.nombre}</Link>
-                  <span className="text-[12px] text-ink-3 truncate max-w-[28%]">{i.origen_registro === "aterrizaje" ? "Reportada directo" : "De un interés"}</span>
+                  <span className="text-[12px] text-ink-3 truncate max-w-[28%]">{i.origen_registro === "aterrizaje" ? "No reportada como interés" : "Reportada como interés"}</span>
                   <span className="num text-[12.5px] w-20 text-right font-semibold">{mdd(montoDe(i))}</span>
                 </li>
               ))}
@@ -310,7 +359,7 @@ export function Tablero({ intereses, pesos, logros }: { intereses: InterestSumma
             </ul>
           </div>
         </section>
-        {!universo.startsWith("aterrizadas") && (
+        {!verAterrizadas && (
           <section className="card p-4 lg:col-span-2">
             <h2 className="font-bold">Montos grandes que se enfrían</h2>
             <p className="text-[12px] text-ink-3 mb-3">Intereses en seguimiento con más de {UMBRALES.tocarBaseDias} días sin novedades</p>

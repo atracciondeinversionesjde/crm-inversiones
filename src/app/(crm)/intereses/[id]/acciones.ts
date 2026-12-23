@@ -36,6 +36,7 @@ export async function actualizarDatos(id: string, form: FormData) {
     prioridad_manual: limpiar(form.get("prioridad_manual")),
     plan_mexico: form.get("plan_mexico") === "on",
     pipe_registro: limpiar(form.get("pipe_registro")) ?? "no_registrado",
+    ...(form.has("reconocimiento") ? { reconocimiento: limpiar(form.get("reconocimiento")) ?? "sin_carta" } : {}),
     descripcion_corta: limpiar(form.get("descripcion_corta")),
     descripcion: limpiar(form.get("descripcion")),
     necesidades: limpiar(form.get("necesidades")),

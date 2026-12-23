@@ -3,6 +3,7 @@ import type { SupabaseClient } from "@supabase/supabase-js";
 import type Anthropic from "@anthropic-ai/sdk";
 import { hoyISO } from "./formato";
 import { EsquemaExtraccion, estructurado, normalizarExtraccion, sistemaExtraccion, type Extraccion } from "./ia";
+import { esEtiquetaGenerica } from "./tipos";
 
 export type Candidato = { id: string; ref_inicial: string; nombre: string; razon: string; fuerza: number };
 
@@ -69,7 +70,7 @@ export async function buscarCandidatos(supabase: SupabaseClient, ext: Extraccion
   const existentes: { numero: string; noticeId: string; intereses: string[] }[] = [];
   for (const n of ext.notices) {
     const hit = (porNumero.get(norm(n.numero)) ?? []).find((x) => !n.fecha || !x.fecha || x.fecha === n.fecha);
-    if (hit && !/^(MENSAJEWA|LLAMADA|CORREO|VIDEOLLAMADA)/.test(norm(n.numero))) {
+    if (hit && !esEtiquetaGenerica(n.numero)) {
       const ints = ((hit.notice_interests ?? []) as unknown as { interests: { id: string; ref_inicial: string; nombre: string } }[]).filter((x) => x.interests);
       existentes.push({ numero: hit.numero, noticeId: hit.id, intereses: ints.map((x) => x.interests.id) });
       for (const x of ints) add({ id: x.interests.id, ref_inicial: x.interests.ref_inicial, nombre: x.interests.nombre, razon: `${hit.numero} ya está registrado` }, 12 / ints.length);
@@ -171,14 +172,44 @@ export type Decision =
   | { auto: true; destino: { modo: "existente"; interestId: string } | { modo: "nuevo"; ref_inicial: string }; razon: string }
   | { auto: false; razon: string };
 
+const PALABRAS_VACIAS = new Set(["de", "del", "la", "el", "los", "las", "and", "the", "co", "ltd", "inc", "sa", "cv", "llc", "llp", "group", "grupo", "company", "corporation", "corp", "limited", "international", "industries", "gmbh", "pvt", "private", "holdings", "holding", "technologies", "technology", "tech", "mexico", "latinoamericana", "latam", "solutions", "global", "energy", "systems"]);
+const palabrasNombre = (s: string) =>
+  s.normalize("NFD").replace(/[\u0300-\u036f]/g, "").toLowerCase().split(/[^a-z0-9]+/).filter((w) => w.length >= 3 && !PALABRAS_VACIAS.has(w));
+
+/** true si dos nombres de empresa comparten alguna palabra significativa (o uno contiene al otro). */
+export function mismaEmpresa(a: string, b: string): boolean {
+  const pa = palabrasNombre(a), pb = palabrasNombre(b);
+  if (!pa.length || !pb.length) return true; // sin información suficiente: no bloquea
+  return pa.some((w) => pb.some((v) => v === w || (w.length >= 5 && v.startsWith(w)) || (v.length >= 5 && w.startsWith(v))));
+}
+
+/** Prefijo de un número de notice de RME (MON-02379 → MON; CE-JAP0563 → CE-JAP). null si no es un número de RME. */
+export function prefijoNotice(numero: string): string | null {
+  const m = numero.trim().toUpperCase().match(/^([A-Z]{2,6}(?:-[A-Z]{2,4})?)[-‑ ]?\d{2,6}/);
+  return m && !/^(ECO|DEP|RE)$/.test(m[1]) ? m[1] : null;
+}
+
+export type ContextoDestino = { nombre: string; rme: string | null; prefijos: string[] };
+
 /** Decide si un correo se puede aplicar solo y a qué interés. Ante la duda, lo deja para revisión. */
-export function decidir(ext: Extraccion, candidatos: Candidato[]): Decision {
+export function decidir(ext: Extraccion, candidatos: Candidato[], destino?: ContextoDestino | null): Decision {
   if (!ext.es_tema_inversion) return { auto: false, razon: "No parece tratar de un interés de inversión." };
   if (!ext.notices.length) return { auto: false, razon: "No se identificó ninguna comunicación en el correo." };
   const [top, segundo] = candidatos;
   if (top && top.fuerza >= 8) {
     if (segundo && segundo.fuerza >= 8 && segundo.fuerza >= top.fuerza * 0.6)
       return { auto: false, razon: `Podría pertenecer a «${top.nombre}» o a «${segundo.nombre}».` };
+    // Verificación antes de aplicar: ¿de verdad es la misma empresa y la misma RME?
+    if (destino) {
+      const empresas = [ext.interes.nombre, ...ext.notices.flatMap((n) => n.empresas)].filter((x): x is string => !!x);
+      if (empresas.length && !empresas.some((e) => mismaEmpresa(e, destino.nombre)))
+        return { auto: false, razon: `Coincidió con «${destino.nombre}» (${top.razon}), pero el material trata de «${empresas[0]}». Revisa a qué interés pertenece.` };
+      const nuevos = ext.notices.filter((n) => n.direccion === "entrante").map((n) => prefijoNotice(n.numero)).filter((x): x is string => !!x);
+      const ajeno = nuevos.find((p) => destino.prefijos.length > 0 && !destino.prefijos.includes(p));
+      const rmeExt = ext.interes.rme?.trim().toLowerCase();
+      if (ajeno && rmeExt && destino.rme && rmeExt !== destino.rme.trim().toLowerCase())
+        return { auto: false, razon: `El notice ${ajeno}… es de ${ext.interes.rme}, pero «${destino.nombre}» lo lleva ${destino.rme}. Revisa a qué interés pertenece.` };
+    }
     return { auto: true, destino: { modo: "existente", interestId: top.id }, razon: top.razon };
   }
   const entrante = ext.notices.find((n) => n.direccion === "entrante" && NUMERO_RME.test(n.numero.trim()) && !/^ECO/i.test(n.numero.trim()));
@@ -189,6 +220,20 @@ export function decidir(ext: Extraccion, candidatos: Candidato[]): Decision {
   return { auto: false, razon: "No se identificó a qué interés pertenece ni un notice inicial de una RME." };
 }
 
+async function contextoDestino(sb: SupabaseClient, interestId: string | undefined): Promise<ContextoDestino | null> {
+  if (!interestId) return null;
+  const [{ data: i }, { data: ns }] = await Promise.all([
+    sb.from("interest_summary").select("nombre, rme_nombre").eq("id", interestId).maybeSingle(),
+    sb.from("notice_interests").select("notices(numero, direccion)").eq("interest_id", interestId),
+  ]);
+  if (!i) return null;
+  const prefijos = ((ns ?? []) as unknown as { notices: { numero: string; direccion: string } | null }[])
+    .filter((x) => x.notices?.direccion === "entrante")
+    .map((x) => prefijoNotice(x.notices!.numero))
+    .filter((x): x is string => !!x);
+  return { nombre: i.nombre as string, rme: (i.rme_nombre as string | null) ?? null, prefijos: [...new Set(prefijos)] };
+}
+
 /** Lee un correo reenviado y, si no hay dudas, lo aplica directamente al CRM. */
 export async function procesarCorreoAutomatico(
   sb: SupabaseClient,
@@ -196,7 +241,7 @@ export async function procesarCorreoAutomatico(
 ) {
   const r = await procesarCaptura(sb, { texto: opts.texto, archivos: opts.archivos, origen: "correo", createdBy: opts.memberId, remitente: opts.remitente });
   const ext = r.extraccion;
-  const d = decidir(ext, r.candidatos);
+  const d = decidir(ext, r.candidatos, await contextoDestino(sb, r.candidatos[0]?.id));
   if (!d.auto) {
     await sb.from("inbox_items").update({ automatico: true, resultado: { aplicado: false, razon: d.razon } }).eq("id", r.inboxId);
     return { aplicado: false as const, razon: d.razon, inboxId: r.inboxId };

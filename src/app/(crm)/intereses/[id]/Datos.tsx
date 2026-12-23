@@ -1,7 +1,7 @@
 "use client";
 import { useState, useTransition } from "react";
 import { mdd } from "@/lib/formato";
-import { PRIORIDAD_NOMBRE, type InterestSummary, type Miembro } from "@/lib/tipos";
+import { PRIORIDAD_NOMBRE, type InterestSummary, type Miembro, RECONOCIMIENTOS } from "@/lib/tipos";
 import { actualizarDatos } from "./acciones";
 
 export function Datos({
@@ -31,7 +31,7 @@ export function Datos({
         <dl className="mt-2 grid grid-cols-[140px_1fr] gap-x-3 gap-y-1.5 text-[13px]">
           <dt className="text-ink-3">Tipo de inversionista</dt><dd>{i.tipo_inversionista ?? "—"}</dd>
           <dt className="text-ink-3">Tipo de inversión</dt><dd>{i.tipos_inversion.join(", ") || "—"}</dd>
-          <dt className="text-ink-3">Origen</dt><dd>{i.origen_registro === "aterrizaje" ? "Reportada directamente como inversión aterrizada" : "Interés de inversión reportado por la RME"}</dd>
+          <dt className="text-ink-3">Origen</dt><dd>{i.origen_registro === "aterrizaje" ? "No reportada como interés (se registró ya aterrizada)" : "Reportada como interés por la RME"}</dd>
           <dt className="text-ink-3">Monto estimado</dt><dd>{mdd(i.monto_usd, "Sin estimar")}</dd>
           {(i.etapa === "aterrizado" || i.monto_aterrizado_usd) && (<><dt className="text-ink-3">Monto aterrizado</dt><dd>{mdd(i.monto_aterrizado_usd, "Por confirmar")}{i.fecha_aterrizaje ? ` · ${i.fecha_aterrizaje.split("-").reverse().join("/")}` : ""}</dd></>)}
           <dt className="text-ink-3">Empleos</dt><dd>{i.empleos ?? "—"}</dd>
@@ -101,6 +101,14 @@ export function Datos({
             <option value="rechazado">Rechazado</option>
           </select>
         </div>
+        {i.etapa === "aterrizado" && (
+          <div>
+            <label className="label">Reconocimiento de la inversión aterrizada</label>
+            <select name="reconocimiento" className="select" defaultValue={i.reconocimiento ?? "sin_carta"}>
+              {RECONOCIMIENTOS.map((r) => <option key={r.id} value={r.id} title={r.ayuda}>{r.nombre}</option>)}
+            </select>
+          </div>
+        )}
         <div>
           <label className="label">Responsable</label>
           <select name="responsable_id" className="select" defaultValue={i.responsable_id ?? ""}>

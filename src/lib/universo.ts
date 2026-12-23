@@ -48,3 +48,95 @@ export function enMonto(i: InterestSummary, f: FiltroMonto) {
   if (!f) return true;
   return f === "con" ? tieneMonto(i) : !tieneMonto(i);
 }
+
+// ======================================================================
+// Filtros combinables del portafolio: origen × situación × PDE × reconocimiento
+// ======================================================================
+export type FiltroOrigen = "" | "interes" | "aterrizaje";
+export type FiltroSituacion = "" | "seguimiento" | "aterrizada" | "dormido" | "descartado";
+export type FiltroPDEInteres = "" | "aprobado" | "no_registrado" | "rechazado" | "no_aprobado";
+export type FiltroReconocimiento = "" | "registrado_pde" | "carta" | "sin_carta" | "sin_registro";
+export type Filtros = { origen: FiltroOrigen; situacion: FiltroSituacion; pde: FiltroPDEInteres; reconocimiento: FiltroReconocimiento };
+export const SIN_FILTROS: Filtros = { origen: "", situacion: "", pde: "", reconocimiento: "" };
+
+export const ORIGENES: { id: Exclude<FiltroOrigen, "">; nombre: string; ayuda: string }[] = [
+  { id: "interes", nombre: "Reportado como interés", ayuda: "Una RME lo reportó como interés de inversión antes de concretarse." },
+  { id: "aterrizaje", nombre: "No reportado como interés", ayuda: "Se registró ya como inversión concretada, sin un interés de inversión previo." },
+];
+export const SITUACIONES: { id: Exclude<FiltroSituacion, "">; nombre: string; ayuda: string }[] = [
+  { id: "seguimiento", nombre: "En seguimiento (activo, sin aterrizar)", ayuda: "Intereses que se siguen trabajando y todavía no se concretan." },
+  { id: "aterrizada", nombre: "Aterrizada", ayuda: "La inversión ya se concretó." },
+  { id: "dormido", nombre: "Dormida", ayuda: "Sin novedades por largo tiempo; se conserva." },
+  { id: "descartado", nombre: "Descartada", ayuda: "Se cerró sin éxito." },
+];
+export const PDE_INTERES: { id: Exclude<FiltroPDEInteres, "" | "no_aprobado">; nombre: string }[] = [
+  { id: "aprobado", nombre: "Interés registrado en el PDE" },
+  { id: "no_registrado", nombre: "Interés no registrado en el PDE" },
+  { id: "rechazado", nombre: "Registro en el PDE rechazado" },
+];
+export const RECONOCIMIENTO_FILTRO: { id: Exclude<FiltroReconocimiento, "">; nombre: string }[] = [
+  { id: "registrado_pde", nombre: "Aterrizada registrada en el PDE" },
+  { id: "sin_registro", nombre: "Aterrizada sin registro en el PDE" },
+  { id: "carta", nombre: "· con carta, falta registrarla" },
+  { id: "sin_carta", nombre: "· sin carta" },
+];
+
+export function situacionDe(i: InterestSummary): Exclude<FiltroSituacion, ""> {
+  if (i.etapa === "aterrizado") return "aterrizada";
+  if (i.estatus === "dormido") return "dormido";
+  if (i.estatus === "descartado") return "descartado";
+  return "seguimiento";
+}
+export const reconocimientoDe = (i: InterestSummary) => i.reconocimiento ?? (i.cartas > 0 ? "carta" : "sin_carta");
+
+export function enFiltros(i: InterestSummary, f: Partial<Filtros>): boolean {
+  if (f.origen && i.origen_registro !== f.origen) return false;
+  if (f.situacion && situacionDe(i) !== f.situacion) return false;
+  if (f.pde) {
+    if (f.pde === "no_aprobado" ? i.pipe_registro === "aprobado" : i.pipe_registro !== f.pde) return false;
+  }
+  if (f.reconocimiento) {
+    if (i.etapa !== "aterrizado") return false;
+    const r = reconocimientoDe(i);
+    if (f.reconocimiento === "sin_registro" ? r === "registrado_pde" : r !== f.reconocimiento) return false;
+  }
+  return true;
+}
+
+/** Enlaces antiguos (?universo=…) a la combinación equivalente de filtros. */
+export function filtrosDeUniverso(u: string | undefined): Partial<Filtros> {
+  switch (u) {
+    case "seguimiento": return { origen: "interes", situacion: "seguimiento" };
+    case "intereses": return { origen: "interes" };
+    case "aterrizadas": return { situacion: "aterrizada" };
+    case "aterrizadas_interes": return { origen: "interes", situacion: "aterrizada" };
+    case "aterrizadas_directas": return { origen: "aterrizaje", situacion: "aterrizada" };
+    default: return {};
+  }
+}
+
+export function filtrosDeParams(p: Record<string, string | undefined>): Filtros {
+  const u = filtrosDeUniverso(p.universo);
+  return {
+    origen: ((p.origen as FiltroOrigen) || u.origen || "") as FiltroOrigen,
+    situacion: ((p.situacion as FiltroSituacion) || u.situacion || "") as FiltroSituacion,
+    pde: ((p.pde as FiltroPDEInteres) || "") as FiltroPDEInteres,
+    reconocimiento: ((p.reconocimiento as FiltroReconocimiento) || "") as FiltroReconocimiento,
+  };
+}
+
+export function paramsDeFiltros(f: Partial<Filtros>, q = new URLSearchParams()) {
+  for (const k of ["origen", "situacion", "pde", "reconocimiento"] as const) if (f[k]) q.set(k, f[k]!);
+  return q;
+}
+
+/** Descripción en palabras de la combinación elegida. */
+export function describirFiltros(f: Filtros): string {
+  const partes = [
+    ORIGENES.find((o) => o.id === f.origen)?.nombre,
+    f.reconocimiento && f.situacion === "aterrizada" ? null : SITUACIONES.find((o) => o.id === f.situacion)?.nombre,
+    f.pde === "no_aprobado" ? "Interés no aprobado en el PDE" : PDE_INTERES.find((o) => o.id === f.pde)?.nombre,
+    RECONOCIMIENTO_FILTRO.find((o) => o.id === f.reconocimiento)?.nombre.replace(/^· /, "Aterrizada "),
+  ].filter(Boolean);
+  return partes.length ? partes.join(" · ") : "Todo el portafolio";
+}

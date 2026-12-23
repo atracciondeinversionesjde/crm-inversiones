@@ -61,7 +61,7 @@ export function OrigenChip({ i }: { i: InterestSummary }) {
   if (i.origen_registro !== "aterrizaje") return null;
   return (
     <span className="chip !bg-good-soft !text-good" title="Se reportó directamente como inversión concretada, sin un interés de inversión previo registrado">
-      Reportada como aterrizada
+      No reportada como interés
     </span>
   );
 }

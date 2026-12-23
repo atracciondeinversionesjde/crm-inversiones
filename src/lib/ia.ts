@@ -147,7 +147,6 @@ const T = (d: string) => z.string().describe(`${d} Cadena vacía si no aparece.`
  * normalizarExtraccion() las valida y pone un valor por omisión si la respuesta no coincide.
  */
 const CANALES = ["oficio", "correo", "whatsapp", "llamada", "videollamada", "reunion", "nota"] as const;
-const DIRECCIONES = ["entrante", "saliente", "terceros", "interno"] as const;
 const DIRECCIONES_IA = ["entrante", "informativo", "saliente", "terceros", "interno"] as const;
 const HITOS_IDS = ["contacto", "reunion_agendada", "reunion_realizada", "visita", "info_empresa", "propuesta", "decision_empresa"] as const;
 const CONFIANZAS = ["alta", "media", "baja"] as const;
@@ -439,4 +438,31 @@ Reglas:
 - Distingue intereses en seguimiento (activos, no aterrizados), inversiones aterrizadas que vinieron de un interés reportado, y aterrizadas reportadas directamente (origen "aterrizaje").
 - Si los datos no alcanzan para responder, dilo y sugiere qué revisar.
 - No inventes. No uses markdown complejo: párrafos y, si ayuda, una lista con guiones.`;
+}
+
+// ======================================================================
+// Auditoría de registros recientes
+// ======================================================================
+export const EsquemaAuditoria = z.object({
+  hallazgos: z
+    .array(
+      z.object({
+        numero: z.string().describe("Número exacto de la comunicación con el posible error, tal como aparece en la lista."),
+        interes: z.string().describe("Nombre exacto del interés al que hoy está ligada, tal como aparece en la lista."),
+        problema: z.string().describe("Qué parece estar mal, en una o dos frases."),
+        empresa_correcta: T("Si la comunicación parece ser de otra empresa, su nombre."),
+      }),
+    )
+    .describe("Solo errores probables de registro. Lista vacía si todo está bien."),
+});
+
+export function sistemaAuditoria() {
+  return `Eres el control de calidad del CRM de atracción de inversiones de la Jefatura de Unidad de Diplomacia Económica (JDE) de la SRE.
+Recibes las comunicaciones registradas recientemente, cada una con el interés de inversión al que quedó ligada.
+Busca errores de registro probables:
+- La comunicación trata de una empresa distinta a la del interés al que está ligada (el error más grave).
+- La dirección no cuadra con remitente y destinatarios (por ejemplo, la JDE envía algo marcado como recibido, o algo entre terceros marcado como dirigido a la JDE).
+- La fecha no es creíble o contradice el texto.
+- El resumen contradice el asunto o el número.
+No reportes estilo, redacción ni datos faltantes. Si una comunicación trata de varias empresas y está ligada a una de ellas, no es error. Ante la duda, no la reportes.`;
 }

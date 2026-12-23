@@ -121,6 +121,7 @@ export type InterestSummary = {
   fecha_inicio: string | null;
   rme_id: string | null;
   rme_nombre: string | null;
+  cartas: number;
   rme_region: string | null;
   pais: string | null;
   sector: string | null;
@@ -135,6 +136,7 @@ export type InterestSummary = {
   prioridad_manual: Prioridad | null;
   plan_mexico: boolean;
   pipe_registro: string;
+  reconocimiento: Reconocimiento | null;
   pipeable: string | null;
   descripcion_corta: string | null;
   descripcion: string | null;
@@ -301,7 +303,7 @@ export const CATEGORIA_DOC: Record<Documento["categoria"], string> = {
   ficha: "Ficha de inversión",
   notice: "Notice (PDF)",
   anexo: "Anexo",
-  carta: "Carta de alto impacto",
+  carta: "Carta de reconocimiento (alto impacto)",
   correo: "Correo original",
   otro: "Otro documento",
 };
@@ -331,3 +333,18 @@ export function tipoComunicacion(n: { canal: Canal; direccion: Direccion; remite
   if (!r && /^[A-Z]{2,6}[-‑ ]?\d/i.test(n.numero) && !/^ECO/i.test(n.numero)) return "rme";
   return "otros";
 }
+
+/** Etiquetas que no identifican de forma única una comunicación («Nota interna 21-12-2026», «Correo SEDECO 09-12-2026»…). */
+export function esEtiquetaGenerica(numero: string): boolean {
+  const n = numero.normalize("NFD").replace(/[\u0300-\u036f]/g, "").trim().toUpperCase();
+  return /^(NOTA|COMENTARIO|CORREO|MENSAJE|WHATSAPP|WA\b|LLAMADA|VIDEOLLAMADA|REUNION|VISITA|RE:\s*(NOTA|CORREO|MENSAJE))/.test(n);
+}
+
+/** Reconocimiento de una inversión aterrizada en el PDE (requiere carta de la empresa o de la SEDECO). */
+export type Reconocimiento = "registrado_pde" | "carta" | "sin_carta";
+export const RECONOCIMIENTOS: { id: Reconocimiento; nombre: string; ayuda: string }[] = [
+  { id: "registrado_pde", nombre: "Registrada en el PDE", ayuda: "Ya quedó registrada en el PDE, con su carta de reconocimiento." },
+  { id: "carta", nombre: "Con carta, falta registrarla", ayuda: "Ya hay carta de reconocimiento de la empresa o de la SEDECO, pero todavía no se registra en el PDE." },
+  { id: "sin_carta", nombre: "Sin carta", ayuda: "Todavía no hay carta de reconocimiento; sin ella no puede registrarse en el PDE." },
+];
+export const RECONOCIMIENTO_NOMBRE = Object.fromEntries(RECONOCIMIENTOS.map((r) => [r.id, r.nombre])) as Record<Reconocimiento, string>;

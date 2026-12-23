@@ -1,7 +1,7 @@
 import "server-only";
 import type { SupabaseClient } from "@supabase/supabase-js";
 import { hoyISO } from "./formato";
-import { ETAPA_ORDEN, type Estatus, type Etapa } from "./tipos";
+import { esEtiquetaGenerica, ETAPA_ORDEN, type Estatus, type Etapa } from "./tipos";
 
 export type NoticeAplicar = {
   incluir: boolean;
@@ -192,7 +192,14 @@ export async function aplicarAlCRM(sb: SupabaseClient, a: Aplicacion, o: Opcione
       const digitos = (n.numero.match(/\d{3,}/g) ?? []).sort((x, y) => y.length - x.length)[0];
       const patron = digitos ? `%${digitos}%` : n.numero.trim().replace(/[%_]/g, "\\$&");
       const { data: cands } = await sb.from("notices").select("id, numero, fecha").ilike("numero", patron).limit(50);
-      const hit = (cands ?? []).find((c) => norm(c.numero) === norm(n.numero) && (!n.fecha || !c.fecha || c.fecha === n.fecha));
+      let iguales = (cands ?? []).filter((c) => norm(c.numero) === norm(n.numero) && (!n.fecha || !c.fecha || c.fecha === n.fecha));
+      if (iguales.length && esEtiquetaGenerica(n.numero)) {
+        // «Nota interna 21-12-2026» puede existir en varios intereses: solo es la misma si ya está en este interés
+        const { data: propios } = await sb.from("notice_interests").select("notice_id").eq("interest_id", interestId).in("notice_id", iguales.map((c) => c.id));
+        const ids = new Set((propios ?? []).map((x) => x.notice_id as string));
+        iguales = iguales.filter((c) => ids.has(c.id));
+      }
+      const hit = iguales[0];
       if (hit) noticeId = hit.id;
     }
     if (noticeId) {

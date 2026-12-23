@@ -4,14 +4,14 @@ import { useMemo, useState } from "react";
 import { EstatusChip, EtapaChip, OrigenChip, SaludChip, TurnoChip } from "@/components/Chips";
 import { fechaCorta, mdd } from "@/lib/formato";
 import { puntaje, salud, turno, type Pesos } from "@/lib/reglas";
-import { enMonto, enPDE, enUniverso, montoDe, UNIVERSOS, type FiltroMonto, type FiltroPDE, type Universo } from "@/lib/universo";
+import { FiltrosPortafolio } from "@/components/FiltrosPortafolio";
+import { enFiltros, enMonto, filtrosDeParams, montoDe, SIN_FILTROS, type FiltroMonto, type Filtros } from "@/lib/universo";
 import { ETAPA_ORDEN, ETAPAS, type InterestSummary } from "@/lib/tipos";
 
 type Orden = "puntaje" | "monto" | "dias" | "nombre" | "etapa" | "fecha";
 
 export function ListaIntereses({ intereses, inicial, pesos }: { intereses: InterestSummary[]; inicial: Record<string, string>; pesos: Pesos }) {
-  const [universo, setUniverso] = useState<Universo>((inicial.universo as Universo) || "todo");
-  const [pde, setPde] = useState<FiltroPDE>((inicial.pde as FiltroPDE) || "");
+  const [f, setF] = useState<Filtros>(() => filtrosDeParams(inicial));
   const [conMonto, setConMonto] = useState<FiltroMonto>((inicial.monto as FiltroMonto) || "");
   const [texto, setTexto] = useState(inicial.q ?? "");
   const [etapa, setEtapa] = useState(inicial.etapa ?? "");
@@ -32,7 +32,7 @@ export function ListaIntereses({ intereses, inicial, pesos }: { intereses: Inter
     const t = texto.trim().toLowerCase();
     const xs = intereses
       .filter((i) => {
-        if (!enUniverso(i, universo) || !enPDE(i, pde) || !enMonto(i, conMonto)) return false;
+        if (!enFiltros(i, f) || !enMonto(i, conMonto)) return false;
         if (etapa && i.etapa !== etapa) return false;
         if (estatus && i.estatus !== estatus) return false;
         if (sector && !(i.sector ?? "").includes(sector)) return false;
@@ -57,15 +57,15 @@ export function ListaIntereses({ intereses, inicial, pesos }: { intereses: Inter
       fecha: (a, b) => (b.i.fecha_inicio ?? "").localeCompare(a.i.fecha_inicio ?? ""),
     };
     return xs.sort(cmp[orden]);
-  }, [intereses, texto, etapa, estatus, sector, rme, turnoF, saludF, orden, universo, pde, conMonto, pesos]);
+  }, [intereses, texto, etapa, estatus, sector, rme, turnoF, saludF, orden, f, conMonto, pesos]);
 
   const total = filas.reduce((s, f) => s + montoDe(f.i), 0);
 
   function exportar() {
-    const cab = ["Referencia", "Inversionista", "Origen", "Fecha", "RME", "País", "Sector", "Etapa", "Estatus", "Puntaje", "Monto estimado USD", "Monto aterrizado USD", "PDE", "Días sin novedad", "Último notice", "Resumen ejecutivo"];
+    const cab = ["Referencia", "Inversionista", "Origen", "Fecha", "RME", "País", "Sector", "Etapa", "Estatus", "Puntaje", "Monto estimado USD", "Monto aterrizado USD", "PDE (interés)", "Reconocimiento (aterrizada)", "Días sin novedad", "Último notice", "Resumen ejecutivo"];
     const esc = (v: unknown) => `"${String(v ?? "").replace(/"/g, '""')}"`;
     const lineas = filas.map(({ i, p }) =>
-      [i.ref_inicial, i.nombre, i.origen_registro === "aterrizaje" ? "Reportada como aterrizada" : "Interés reportado", i.fecha_inicio, i.rme_nombre, i.pais, i.sector, ETAPAS.find((e) => e.id === i.etapa)?.nombre, i.estatus, p, i.monto_usd, i.monto_aterrizado_usd, i.pipe_registro, i.dias_sin_novedad, i.ultimo_notice_numero, i.resumen_ejecutivo ?? i.descripcion_corta]
+      [i.ref_inicial, i.nombre, i.origen_registro === "aterrizaje" ? "No reportada como interés" : "Reportada como interés", i.fecha_inicio, i.rme_nombre, i.pais, i.sector, ETAPAS.find((e) => e.id === i.etapa)?.nombre, i.estatus, p, i.monto_usd, i.monto_aterrizado_usd, i.pipe_registro, i.etapa === "aterrizado" ? (i.reconocimiento ?? "sin_carta") : "", i.dias_sin_novedad, i.ultimo_notice_numero, i.resumen_ejecutivo ?? i.descripcion_corta]
         .map(esc)
         .join(","),
     );
@@ -77,7 +77,7 @@ export function ListaIntereses({ intereses, inicial, pesos }: { intereses: Inter
   }
 
   const limpiar = () => {
-    setTexto(""); setEtapa(""); setEstatus(""); setUniverso("todo"); setPde(""); setConMonto(""); setSector(""); setRme(""); setTurnoF(""); setSaludF("");
+    setTexto(""); setEtapa(""); setEstatus(""); setF(SIN_FILTROS); setConMonto(""); setSector(""); setRme(""); setTurnoF(""); setSaludF("");
   };
 
   return (
@@ -96,14 +96,7 @@ export function ListaIntereses({ intereses, inicial, pesos }: { intereses: Inter
       </div>
 
       <div className="card p-3 flex flex-wrap gap-2 items-center">
-        <select className="select !w-auto font-semibold" value={universo} onChange={(e) => setUniverso(e.target.value as Universo)} aria-label="Subconjunto">
-          {UNIVERSOS.map((u) => <option key={u.id} value={u.id} title={u.ayuda}>{u.nombre}</option>)}
-        </select>
-        <select className="select !w-auto" value={pde} onChange={(e) => setPde(e.target.value as FiltroPDE)} aria-label="PDE">
-          <option value="">PDE: todos</option>
-          <option value="aprobado">Registrados en el PDE</option>
-          <option value="no_aprobado">No registrados en el PDE</option>
-        </select>
+        <FiltrosPortafolio f={f} on={setF} className="w-full" />
         <input className="input !w-64" placeholder="Buscar empresa, referencia, RME…" value={texto} onChange={(e) => setTexto(e.target.value)} />
         <select className="select !w-auto" value={etapa} onChange={(e) => setEtapa(e.target.value)} aria-label="Etapa">
           <option value="">Todas las etapas</option>
