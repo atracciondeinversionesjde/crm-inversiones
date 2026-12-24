@@ -1,8 +1,9 @@
 "use client";
 import Link from "next/link";
 import { useMemo, useState } from "react";
+import { describirPeriodo, enPeriodo, periodoDeParam, type Periodo } from "@/lib/periodo";
 import { EstatusChip, EtapaChip, OrigenChip, SaludChip, TurnoChip } from "@/components/Chips";
-import { fechaCorta, mdd } from "@/lib/formato";
+import { fechaCorta, hoyISO, mdd } from "@/lib/formato";
 import { puntaje, salud, turno, type Pesos } from "@/lib/reglas";
 import { FiltrosPortafolio } from "@/components/FiltrosPortafolio";
 import { enFiltros, enMonto, filtrosDeParams, montoDe, SIN_FILTROS, type FiltroMonto, type Filtros } from "@/lib/universo";
@@ -21,6 +22,9 @@ export function ListaIntereses({ intereses, inicial, pesos }: { intereses: Inter
   const [turnoF, setTurnoF] = useState(inicial.turno ?? "");
   const [saludF, setSaludF] = useState(inicial.salud ?? "");
   const [orden, setOrden] = useState<Orden>((inicial.orden as Orden) ?? "puntaje");
+  // Periodo que viene del tablero: meses de la fecha del notice inicial («inicio») o del aterrizaje («aterrizaje»)
+  const [periodo, setPeriodo] = useState<Periodo>(() => periodoDeParam(inicial.periodo));
+  const porFecha = inicial.por === "aterrizaje" ? "aterrizaje" : "inicio";
 
   const sectores = useMemo(
     () => [...new Set(intereses.flatMap((i) => (i.sector ?? "").split(",").map((s) => s.trim())).filter(Boolean))].sort(),
@@ -33,7 +37,8 @@ export function ListaIntereses({ intereses, inicial, pesos }: { intereses: Inter
     const xs = intereses
       .filter((i) => {
         if (!enFiltros(i, f) || !enMonto(i, conMonto)) return false;
-        if (etapa && i.etapa !== etapa) return false;
+        if (etapa && !etapa.split(",").includes(i.etapa)) return false;
+        if (periodo.length && !enPeriodo(porFecha === "aterrizaje" ? i.fecha_aterrizaje : i.fecha_inicio, periodo)) return false;
         if (estatus && i.estatus !== estatus) return false;
         if (sector && !(i.sector ?? "").includes(sector)) return false;
         if (rme && i.rme_nombre !== rme) return false;
@@ -57,7 +62,7 @@ export function ListaIntereses({ intereses, inicial, pesos }: { intereses: Inter
       fecha: (a, b) => (b.i.fecha_inicio ?? "").localeCompare(a.i.fecha_inicio ?? ""),
     };
     return xs.sort(cmp[orden]);
-  }, [intereses, texto, etapa, estatus, sector, rme, turnoF, saludF, orden, f, conMonto, pesos]);
+  }, [intereses, texto, etapa, estatus, sector, rme, turnoF, saludF, orden, f, conMonto, pesos, periodo, porFecha]);
 
   const total = filas.reduce((s, f) => s + montoDe(f.i), 0);
 
@@ -77,7 +82,7 @@ export function ListaIntereses({ intereses, inicial, pesos }: { intereses: Inter
   }
 
   const limpiar = () => {
-    setTexto(""); setEtapa(""); setEstatus(""); setF(SIN_FILTROS); setConMonto(""); setSector(""); setRme(""); setTurnoF(""); setSaludF("");
+    setTexto(""); setEtapa(""); setEstatus(""); setF(SIN_FILTROS); setConMonto(""); setSector(""); setRme(""); setTurnoF(""); setSaludF(""); setPeriodo([]);
   };
 
   return (
@@ -96,11 +101,18 @@ export function ListaIntereses({ intereses, inicial, pesos }: { intereses: Inter
       </div>
 
       <div className="card p-3 flex flex-wrap gap-2 items-center">
+        {periodo.length > 0 && (
+          <span className="chip !bg-accent-soft !text-accent w-full sm:w-auto">
+            {porFecha === "aterrizaje" ? "Aterrizadas en" : "Recibidos en"}: {describirPeriodo(periodo, hoyISO())}
+            <button className="ml-2 font-bold" onClick={() => setPeriodo([])} aria-label="Quitar el periodo">×</button>
+          </span>
+        )}
         <FiltrosPortafolio f={f} on={setF} className="w-full" />
         <input className="input !w-64" placeholder="Buscar empresa, referencia, RME…" value={texto} onChange={(e) => setTexto(e.target.value)} />
         <select className="select !w-auto" value={etapa} onChange={(e) => setEtapa(e.target.value)} aria-label="Etapa">
           <option value="">Todas las etapas</option>
           {ETAPAS.map((e) => <option key={e.id} value={e.id}>{e.nombre}</option>)}
+          {etapa.includes(",") && <option value={etapa}>{etapa.split(",").map((x) => ETAPAS.find((e) => e.id === x)?.nombre ?? x).join(" y ")}</option>}
         </select>
         <select className="select !w-auto" value={estatus} onChange={(e) => setEstatus(e.target.value)} aria-label="Estatus">
           <option value="">Todos los estatus</option>

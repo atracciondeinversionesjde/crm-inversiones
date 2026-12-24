@@ -3,390 +3,420 @@ import clsx from "clsx";
 import Link from "next/link";
 import { useMemo, useState } from "react";
 import { Barras, Columnas, type Barra } from "@/components/Barras";
-import { colorEtapa, EtapaChip, SaludChip } from "@/components/Chips";
-import { diasEntre, fechaCorta, hoyISO, mdd, plural } from "@/lib/formato";
-import { puntaje, turno, UMBRALES, type Pesos } from "@/lib/reglas";
-import { ETAPAS, HITO_NOMBRE, HITOS, RECONOCIMIENTOS, type Hito, type InterestSummary, type Reconocimiento } from "@/lib/tipos";
-import { FiltrosPortafolio } from "@/components/FiltrosPortafolio";
-import { describirFiltros, enFiltros, enMonto, montoDe, ORIGENES, paramsDeFiltros, reconocimientoDe, SIN_FILTROS, tieneMonto, type FiltroMonto, type Filtros } from "@/lib/universo";
-
-const MESES = ["ene", "feb", "mar", "abr", "may", "jun", "jul", "ago", "sep", "oct", "nov", "dic"];
-
-function Kpi({ titulo, valor, nota, href, activo, onClick }: { titulo: string; valor: string; nota?: React.ReactNode; href?: string; activo?: boolean; onClick?: () => void }) {
-  const c = (
-    <div className={clsx("card p-4 h-full transition-colors text-left w-full", activo ? "!border-accent" : "hover:border-ink-3")}>
-      <div className="text-[12px] font-semibold text-ink-2">{titulo}</div>
-      <div className="text-[26px] font-bold num mt-1 leading-none">{valor}</div>
-      {nota && <div className="text-[12px] text-ink-3 mt-1.5">{nota}</div>}
-    </div>
-  );
-  if (onClick) return <button onClick={onClick} className="block w-full">{c}</button>;
-  return href ? <Link href={href}>{c}</Link> : c;
-}
+import { BarraEstados, type Segmento } from "@/components/BarraEstados";
+import { colorEtapa } from "@/components/Chips";
+import { SelectorPeriodo } from "@/components/SelectorPeriodo";
+import { fechaCorta, mdd, plural } from "@/lib/formato";
+import { describirPeriodo, enPeriodo, MESES_CORTO, paramDePeriodo, periodoDeParam, type Periodo } from "@/lib/periodo";
+import { turno, UMBRALES } from "@/lib/reglas";
+import { ETAPAS, HITO_NOMBRE, type Hito, type InterestSummary } from "@/lib/tipos";
+import { montoDe, reconocimientoDe, situacionDe, tieneMonto } from "@/lib/universo";
 
 export type LogroTablero = { noticeId: string; fecha: string | null; hito: Hito; remitente: string | null; interestId: string };
 
-export function Tablero({ intereses, pesos, logros, porRevisar = 0 }: { intereses: InterestSummary[]; pesos: Pesos; logros: LogroTablero[]; porRevisar?: number }) {
-  const [periodo, setPeriodo] = useState(90);
-  const [f, setF] = useState<Filtros>(SIN_FILTROS);
-  const [conMonto, setConMonto] = useState<FiltroMonto>("");
-  const [sector, setSector] = useState("");
-  const [rme, setRme] = useState("");
-  const [medida, setMedida] = useState<"conteo" | "monto">("monto");
+const C = {
+  bueno: "var(--color-good)",
+  info: "var(--color-info)",
+  aviso: "var(--color-warn)",
+  malo: "var(--color-bad)",
+  neutro: "var(--color-ink-3)",
+  neutro2: "var(--color-ink-2)",
+};
+const ETAPAS_ACTIVAS = ETAPAS.filter((e) => e.id !== "aterrizado");
+
+function Cifra({ titulo, valor, nota, href }: { titulo: string; valor: string; nota?: React.ReactNode; href?: string }) {
+  const c = (
+    <div className={clsx("rounded-lg border border-line p-3 h-full", href && "hover:border-ink-3")}>
+      <div className="text-[12px] font-semibold text-ink-2">{titulo}</div>
+      <div className="text-[24px] font-bold num leading-tight mt-0.5">{valor}</div>
+      {nota && <div className="text-[12px] text-ink-3 mt-1">{nota}</div>}
+    </div>
+  );
+  return href ? <Link href={href} className="block">{c}</Link> : c;
+}
+
+function Pendiente({ n, texto, href, tono }: { n: number; texto: React.ReactNode; href: string; tono: "info" | "warn" | "accent" | "bad" }) {
+  const t = { info: "bg-info-soft text-info", warn: "bg-warn-soft text-warn", accent: "bg-accent-soft text-accent", bad: "bg-bad-soft text-bad" }[tono];
+  return (
+    <Link href={href} className={clsx("rounded-lg p-3 hover:underline block", n ? t : "bg-surface-2 text-ink-3")}>
+      <b className="num text-[22px] leading-none block">{n}</b>
+      <span className="text-[12.5px]">{texto}</span>
+    </Link>
+  );
+}
+
+export function Tablero({
+  intereses, logros, porRevisar = 0, hoy, inicial,
+}: {
+  intereses: InterestSummary[]; logros: LogroTablero[]; porRevisar?: number; hoy: string; inicial: Record<string, string>;
+}) {
+  const [periodo, setPeriodoState] = useState<Periodo>(() => periodoDeParam(inicial.periodo));
+  const [sector, setSectorState] = useState(inicial.sector ?? "");
+  const [rme, setRmeState] = useState(inicial.rme ?? "");
+  const [desglose, setDesglose] = useState<"rme" | "sector" | "pais">("rme");
+  const [copiado, setCopiado] = useState(false);
+
+  // Los controles quedan en la dirección (se puede compartir el enlace con el mismo corte)
+  const sincronizar = (p: Periodo, s: string, r: string) => {
+    const q = new URLSearchParams();
+    if (p.length) q.set("periodo", paramDePeriodo(p));
+    if (s) q.set("sector", s);
+    if (r) q.set("rme", r);
+    window.history.replaceState(null, "", q.size ? `/?${q}` : "/");
+  };
+  const setPeriodo = (p: Periodo) => { setPeriodoState(p); sincronizar(p, sector, rme); };
+  const setSector = (s: string) => { setSectorState(s); sincronizar(periodo, s, rme); };
+  const setRme = (r: string) => { setRmeState(r); sincronizar(periodo, sector, r); };
 
   const sectores = useMemo(() => [...new Set(intereses.flatMap((i) => (i.sector ?? "").split(",").map((s) => s.trim())).filter(Boolean))].sort(), [intereses]);
   const rmes = useMemo(() => [...new Set(intereses.map((i) => i.rme_nombre).filter(Boolean) as string[])].sort(), [intereses]);
+  const anios = useMemo(() => {
+    const ys = intereses.flatMap((i) => [i.fecha_inicio, i.fecha_aterrizaje]).filter(Boolean).map((f) => Number(f!.slice(0, 4)));
+    const ay = Number(hoy.slice(0, 4));
+    const min = Math.max(Math.min(ay, ...ys), ay - 6);
+    return Array.from({ length: ay - min + 1 }, (_, k) => ay - k);
+  }, [intereses, hoy]);
 
-  // Contexto (sector, RME, monto): lo respetan todos los indicadores
-  const contexto = intereses.filter((i) => (!sector || (i.sector ?? "").includes(sector)) && (!rme || i.rme_nombre === rme) && enMonto(i, conMonto));
-  // Base de las tarjetas: contexto + origen + PDE; cada tarjeta fija la situación y el reconocimiento
-  const base = contexto.filter((i) => enFiltros(i, { origen: f.origen, pde: f.pde }));
-  const sinMonto = (xs: InterestSummary[]) => xs.filter((i) => !tieneMonto(i)).length;
   const suma = (xs: InterestSummary[]) => xs.reduce((s, i) => s + montoDe(i), 0);
+  const sinMonto = (xs: InterestSummary[]) => xs.filter((i) => !tieneMonto(i)).length;
+  const textoPeriodo = describirPeriodo(periodo, hoy);
 
-  const seguimiento = base.filter((i) => enFiltros(i, { situacion: "seguimiento" }));
-  const aterrizadas = base.filter((i) => enFiltros(i, { situacion: "aterrizada" }));
-  const aterrRegistradas = aterrizadas.filter((i) => reconocimientoDe(i) === "registrado_pde");
-  const aterrPreaprobadas = aterrizadas.filter((i) => reconocimientoDe(i) === "preaprobado");
-  const aterrSinRegistro = aterrizadas.filter((i) => enFiltros(i, { reconocimiento: "sin_registro" }));
-  const conCartaPendiente = aterrSinRegistro.filter((i) => reconocimientoDe(i) === "carta");
-  const rechazadas = aterrSinRegistro.filter((i) => reconocimientoDe(i) === "rechazado");
-  // Pendientes de publicación en el PDE (intereses y aterrizadas), para el corte de cada edición
-  const preInteres = contexto.filter((i) => i.pipe_registro === "preaprobado" && i.etapa !== "aterrizado").length;
-  const preAterr = contexto.filter((i) => i.etapa === "aterrizado" && reconocimientoDe(i) === "preaprobado").length;
-  // Conversión: de lo reportado como interés (en el contexto y PDE elegidos), cuánto aterrizó
-  const reportados = contexto.filter((i) => enFiltros(i, { origen: "interes", pde: f.pde }));
-  const conversion = reportados.length ? Math.round((reportados.filter((i) => i.etapa === "aterrizado").length / reportados.length) * 100) : 0;
-  const elegir = (g: Partial<Filtros>) => setF({ ...f, situacion: "", reconocimiento: "", ...g });
-  const esActivo = (g: Partial<Filtros>) => (g.situacion ?? "") === f.situacion && (g.reconocimiento ?? "") === f.reconocimiento;
-
-  // Matriz de lo aterrizado: origen × reconocimiento (respeta contexto y PDE, no el origen)
-  const matrizBase = contexto.filter((i) => enFiltros(i, { pde: f.pde, situacion: "aterrizada" }));
-  const celda = (origen: string | null, rec: Reconocimiento | null) => {
-    const xs = matrizBase.filter((i) => (!origen || i.origen_registro === origen) && (!rec || reconocimientoDe(i) === rec));
-    return { n: xs.length, monto: suma(xs), sinMonto: sinMonto(xs) };
+  // Contexto: RME y sector (lo respetan los tres bloques)
+  const contexto = intereses.filter((i) => (!sector || (i.sector ?? "").includes(sector)) && (!rme || i.rme_nombre === rme));
+  const enlace = (extra: Record<string, string>, por?: "inicio" | "aterrizaje") => {
+    const q = new URLSearchParams();
+    if (sector) q.set("sector", sector);
+    if (rme) q.set("rme", rme);
+    if (por && periodo.length) { q.set("periodo", paramDePeriodo(periodo)); q.set("por", por); }
+    for (const [k, v] of Object.entries(extra)) if (v) q.set(k, v);
+    return `/intereses?${q}`;
   };
+  const seg = (clave: string, nombre: string, xs: InterestSummary[], color: string, href: string, ayuda?: string): Segmento => ({ clave, nombre, n: xs.length, monto: suma(xs), color, href, ayuda });
 
-  const universoActual = base.filter((i) => enFiltros(i, { situacion: f.situacion, reconocimiento: f.reconocimiento }));
-  const verAterrizadas = f.situacion === "aterrizada" || !!f.reconocimiento;
-  const nosTocaTodos = seguimiento.filter((i) => turno(i) === "jde");
-  const nosToca = nosTocaTodos.filter((i) => (i.dias_sin_novedad ?? 0) <= UMBRALES.responderMax).length;
-  const frios = seguimiento.filter((i) => (i.dias_sin_novedad ?? 0) > UMBRALES.dormidoDias);
-
-  const idsBase = new Set(base.map((i) => i.id));
+  // ============ 1) ¿Qué logramos? — inversión aterrizada en el periodo (fecha de aterrizaje)
+  const aterrizadasTodas = contexto.filter((i) => i.etapa === "aterrizado");
+  const aterrizadas = aterrizadasTodas.filter((i) => enPeriodo(i.fecha_aterrizaje, periodo));
+  const aterrSinFecha = periodo.length ? aterrizadasTodas.filter((i) => !i.fecha_aterrizaje).length : 0;
+  const conJDE = aterrizadas.filter((i) => i.origen_registro === "interes");
+  const sinReporte = aterrizadas.filter((i) => i.origen_registro === "aterrizaje");
+  const empleos = aterrizadas.reduce((s, i) => s + (i.empleos ?? 0), 0);
+  const rec = (r: string) => aterrizadas.filter((i) => reconocimientoDe(i) === r);
+  const pdeAterrizadas: Segmento[] = [
+    seg("registrado_pde", "Registrada en el PDE", rec("registrado_pde"), C.bueno, enlace({ situacion: "aterrizada", reconocimiento: "registrado_pde" }, "aterrizaje")),
+    seg("preaprobado", "Pre-aprobada", rec("preaprobado"), C.info, enlace({ situacion: "aterrizada", reconocimiento: "preaprobado" }, "aterrizaje"), "Aprobada por el equipo; falta que salga publicada en el PDE"),
+    seg("carta", "Con carta, falta registrarla", rec("carta"), C.aviso, enlace({ situacion: "aterrizada", reconocimiento: "carta" }, "aterrizaje")),
+    seg("sin_carta", "Sin carta", rec("sin_carta"), C.neutro, enlace({ situacion: "aterrizada", reconocimiento: "sin_carta" }, "aterrizaje")),
+    seg("rechazado", "Rechazada", rec("rechazado"), C.malo, enlace({ situacion: "aterrizada", reconocimiento: "rechazado" }, "aterrizaje")),
+  ];
+  const mayores = [...aterrizadas].sort((a, b) => montoDe(b) - montoDe(a)).slice(0, 5);
+  const idsContexto = new Set(contexto.map((i) => i.id));
   const nombrePorId = new Map(intereses.map((i) => [i.id, i.nombre]));
-  const hoy = hoyISO();
-  const logrosPeriodo = logros.filter((l) => idsBase.has(l.interestId) && l.fecha && diasEntre(l.fecha, hoy) <= periodo);
-  const porHito: Barra[] = HITOS.map((h) => ({ clave: h.id, etiqueta: h.nombre, valor: logrosPeriodo.filter((l) => l.hito === h.id).length, texto: "", detalle: h.ayuda }))
-    .map((b) => ({ ...b, texto: String(b.valor) }))
-    .filter((b) => b.valor > 0);
-  const interesesConLogro = new Set(logrosPeriodo.map((l) => l.interestId)).size;
+  const hitos = logros.filter((l) => idsContexto.has(l.interestId) && enPeriodo(l.fecha, periodo));
+  const hitosPorTipo = [...hitos.reduce((m, l) => m.set(l.hito, (m.get(l.hito) ?? 0) + 1), new Map<Hito, number>())].sort((a, b) => b[1] - a[1]);
 
-  const fmt = (n: number, monto: number) => (medida === "conteo" ? String(n) : mdd(monto, "$0"));
-  const q = new URLSearchParams();
-  if (sector) q.set("sector", sector);
-  if (rme) q.set("rme", rme);
-  if (conMonto) q.set("monto", conMonto);
-  paramsDeFiltros(f, q);
-
-  const embudo: Barra[] = ETAPAS.map((e) => {
-    const xs = universoActual.filter((i) => i.etapa === e.id);
-    const monto = suma(xs);
-    const p = new URLSearchParams(q);
-    p.set("etapa", e.id);
+  // ============ 2) ¿Cómo va el portafolio? — intereses reportados por las RMEs, recibidos en el periodo
+  const recibidos = contexto.filter((i) => i.origen_registro === "interes" && enPeriodo(i.fecha_inicio, periodo));
+  const porSit = (s: string) => recibidos.filter((i) => situacionDe(i) === s);
+  const situacion: Segmento[] = [
+    seg("seguimiento", "En seguimiento", porSit("seguimiento"), C.info, enlace({ origen: "interes", situacion: "seguimiento" }, "inicio")),
+    seg("aterrizada", "Ya aterrizaron", porSit("aterrizada"), C.bueno, enlace({ origen: "interes", situacion: "aterrizada" }, "inicio")),
+    seg("dormido", "Dormidos", porSit("dormido"), C.neutro, enlace({ origen: "interes", situacion: "dormido" }, "inicio")),
+    seg("descartado", "Descartados", porSit("descartado"), C.neutro2, enlace({ origen: "interes", situacion: "descartado" }, "inicio")),
+  ];
+  const activos = porSit("seguimiento");
+  const montoActivos = suma(activos);
+  const avanzados = activos.filter((i) => i.etapa === "acompanamiento" || i.etapa === "decision");
+  const top4 = activos.filter(tieneMonto).sort((a, b) => montoDe(b) - montoDe(a)).slice(0, 4);
+  const concentracion = montoActivos ? Math.round((suma(top4) / montoActivos) * 100) : 0;
+  const etapas: Barra[] = ETAPAS_ACTIVAS.map((e) => {
+    const xs = activos.filter((i) => i.etapa === e.id);
     return {
       clave: e.id,
       etiqueta: e.nombre,
-      valor: medida === "conteo" ? xs.length : monto,
-      texto: medida === "monto" && sinMonto(xs) ? `${fmt(xs.length, monto)} · ${sinMonto(xs)} sin monto` : fmt(xs.length, monto),
+      valor: xs.length,
+      texto: `${xs.length} · ${mdd(suma(xs), "sin monto")}${sinMonto(xs) && suma(xs) ? ` (${sinMonto(xs)} sin monto)` : ""}`,
       color: colorEtapa(e.id),
-      detalle: `${plural(xs.length, "registro", "registros")} (${sinMonto(xs)} sin monto identificado) · ${mdd(monto, "$0")} — ${e.descripcion}`,
-      href: `/intereses?${p}`,
+      detalle: e.descripcion,
+      href: enlace({ origen: "interes", situacion: "seguimiento", etapa: e.id }, "inicio"),
     };
   });
+  const pdeI = (e: string) => recibidos.filter((i) => i.estatus !== "descartado" && i.pipe_registro === e);
+  const pdeIntereses: Segmento[] = [
+    seg("aprobado", "Registrados en el PDE", pdeI("aprobado"), C.bueno, enlace({ origen: "interes", pde: "aprobado" }, "inicio")),
+    seg("preaprobado", "Pre-aprobados", pdeI("preaprobado"), C.info, enlace({ origen: "interes", pde: "preaprobado" }, "inicio"), "Aprobados por el equipo; falta que salgan publicados en el PDE"),
+    seg("no_registrado", "No registrados", pdeI("no_registrado"), C.neutro, enlace({ origen: "interes", pde: "no_registrado" }, "inicio")),
+    seg("rechazado", "Rechazados", pdeI("rechazado"), C.malo, enlace({ origen: "interes", pde: "rechazado" }, "inicio")),
+  ];
+  // Intereses nuevos por mes: los meses elegidos (o los últimos 12)
+  const mesesGrafica = periodo.length
+    ? [...periodo].sort().slice(-24)
+    : Array.from({ length: 12 }, (_, k) => {
+        const d = new Date(Number(hoy.slice(0, 4)), Number(hoy.slice(5, 7)) - 12 + k, 1);
+        return `${d.getFullYear()}-${String(d.getMonth() + 1).padStart(2, "0")}`;
+      });
+  const nuevosPorMes: Barra[] = mesesGrafica.map((m) => {
+    const n = contexto.filter((i) => i.origen_registro === "interes" && (i.fecha_inicio ?? "").startsWith(m)).length;
+    return { clave: m, etiqueta: `${MESES_CORTO[Number(m.slice(5, 7)) - 1]} ${m.slice(2, 4)}`, valor: n, texto: plural(n, "interés nuevo", "intereses nuevos") };
+  });
 
-  const agrupa = (clave: (i: InterestSummary) => string[], top = 10): Barra[] => {
-    const m = new Map<string, { n: number; monto: number }>();
-    for (const i of universoActual)
-      for (const k of clave(i)) {
-        const v = m.get(k) ?? { n: 0, monto: 0 };
-        v.n++;
-        v.monto += montoDe(i);
-        m.set(k, v);
-      }
+  // ¿De dónde vienen? (intereses recibidos y monto aterrizado en el periodo)
+  const claveDe = (i: InterestSummary): string[] =>
+    desglose === "rme" ? [i.rme_nombre ?? "Sin RME"] : desglose === "pais" ? [i.pais ?? "Sin país"] : i.sector ? i.sector.split(",").map((s) => s.trim()) : ["Sin sector"];
+  const origenes: Barra[] = (() => {
+    const m = new Map<string, { n: number; aterr: number; monto: number }>();
+    const v = (k: string) => m.get(k) ?? m.set(k, { n: 0, aterr: 0, monto: 0 }).get(k)!;
+    for (const i of recibidos) for (const k of claveDe(i)) v(k).n++;
+    for (const i of aterrizadas) for (const k of claveDe(i)) { v(k).aterr++; v(k).monto += montoDe(i); }
     return [...m.entries()]
-      .map(([k, v]) => ({ clave: k, etiqueta: k, valor: medida === "conteo" ? v.n : v.monto, texto: fmt(v.n, v.monto), detalle: `${plural(v.n, "registro", "registros")} · ${mdd(v.monto, "$0")}` }))
-      .filter((b) => b.valor > 0)
+      .filter(([, x]) => x.n > 0)
+      .map(([k, x]) => ({
+        clave: k,
+        etiqueta: k,
+        valor: x.n,
+        texto: `${x.n}${x.aterr ? ` · ${plural(x.aterr, "aterrizada", "aterrizadas")}${x.monto ? ` ${mdd(x.monto)}` : ""}` : ""}`,
+        detalle: `${plural(x.n, "interés recibido", "intereses recibidos")} · ${plural(x.aterr, "inversión aterrizada", "inversiones aterrizadas")} (${mdd(x.monto, "$0")})`,
+        href: desglose === "rme" ? enlace({ rme: k }) : desglose === "sector" ? enlace({ sector: k }) : undefined,
+      }))
       .sort((a, b) => b.valor - a.valor)
-      .slice(0, top);
-  };
-  const porSector = agrupa((i) => (i.sector ? i.sector.split(",").map((s) => s.trim()) : ["Sin sector"])).map((b) => ({ ...b, href: `/intereses?${paramsDeFiltros(f)}&sector=${encodeURIComponent(b.clave)}` }));
-  const porRme = agrupa((i) => [i.rme_nombre ?? "Sin RME"]).map((b) => ({ ...b, href: `/intereses?${paramsDeFiltros(f)}&rme=${encodeURIComponent(b.clave)}` }));
-  const porPais = agrupa((i) => [i.pais ?? "Sin país"]);
-
-  const porMes: Barra[] = (() => {
-    const hoy = new Date();
-    const out: Barra[] = [];
-    for (let k = 11; k >= 0; k--) {
-      const d = new Date(hoy.getFullYear(), hoy.getMonth() - k, 1);
-      const clave = `${d.getFullYear()}-${String(d.getMonth() + 1).padStart(2, "0")}`;
-      const n = universoActual.filter((i) => (i.fecha_inicio ?? "").startsWith(clave)).length;
-      out.push({ clave, etiqueta: `${MESES[d.getMonth()]} ${String(d.getFullYear()).slice(2)}`, valor: n, texto: plural(n, "registro nuevo", "registros nuevos") });
-    }
-    return out;
+      .slice(0, 10);
   })();
 
-  const grandesFrios = seguimiento
-    .filter((i) => (i.dias_sin_novedad ?? 0) > UMBRALES.tocarBaseDias && (i.monto_usd ?? 0) > 0)
-    .sort((a, b) => (b.monto_usd ?? 0) - (a.monto_usd ?? 0))
-    .slice(0, 8);
-  const top = [...seguimiento].sort((a, b) => puntaje(b, pesos).total - puntaje(a, pesos).total).slice(0, 8);
-  const ultimasAterrizadas = [...universoActual].filter((i) => i.etapa === "aterrizado").sort((a, b) => montoDe(b) - montoDe(a)).slice(0, 8);
+  // ============ 3) ¿Qué nos toca? — hoy (no depende del periodo)
+  const seguimientoHoy = contexto.filter((i) => situacionDe(i) === "seguimiento");
+  const nosToca = seguimientoHoy.filter((i) => turno(i) === "jde" && (i.dias_sin_novedad ?? 0) <= UMBRALES.responderMax).length;
+  const frios = seguimientoHoy.filter((i) => (i.dias_sin_novedad ?? 0) > UMBRALES.dormidoDias);
+  const enEsperaPDE = contexto.filter((i) => i.pipe_registro === "preaprobado" || (i.etapa === "aterrizado" && reconocimientoDe(i) === "preaprobado")).length;
+
+  // ============ Resumen para informe
+  function copiarResumen() {
+    const ctx = [rme && `RME: ${rme}`, sector && `sector: ${sector}`].filter(Boolean).join(", ");
+    // Etiquetas del resumen en singular y plural (el PDE va siempre en mayúsculas)
+    const ETIQUETA: Record<string, [string, string]> = {
+      registrado_pde: ["registrada en el PDE", "registradas en el PDE"],
+      aprobado: ["registrado en el PDE", "registrados en el PDE"],
+      preaprobado: ["pre-aprobada", "pre-aprobadas"],
+      carta: ["con carta, falta registrarla", "con carta, falta registrarlas"],
+      sin_carta: ["sin carta", "sin carta"],
+      no_registrado: ["no registrado", "no registrados"],
+      rechazado: ["rechazada", "rechazadas"],
+    };
+    const lista = (ss: Segmento[], masculino = false) =>
+      ss
+        .filter((x) => x.n)
+        .map((x) => {
+          const [uno, varios] = ETIQUETA[x.clave] ?? [x.nombre.toLowerCase(), x.nombre.toLowerCase()];
+          const t = x.n === 1 ? uno : varios;
+          return `${x.n} ${masculino ? t.replace(/pre-aprobada(s?)/, "pre-aprobado$1").replace(/rechazada(s?)/, "rechazado$1") : t}`;
+        })
+        .join(", ") || "sin registros";
+    const lineas = [
+      `Periodo: ${textoPeriodo}${ctx ? ` (${ctx})` : ""}.`,
+      `• Inversión aterrizada: ${plural(aterrizadas.length, "proyecto", "proyectos")} por ${mdd(suma(aterrizadas), "$0")} USD${empleos ? ` y ${empleos.toLocaleString("es-MX")} empleos` : ""}: ${conJDE.length} con acompañamiento de la JDE (${mdd(suma(conJDE), "$0")}) y ${sinReporte.length} no reportadas como interés (${mdd(suma(sinReporte), "$0")}).${aterrSinFecha ? ` Además hay ${aterrSinFecha} sin fecha de aterrizaje registrada.` : ""}`,
+      `• Reconocimiento en el PDE de lo aterrizado: ${lista(pdeAterrizadas)}.`,
+      `• Intereses recibidos de las RMEs: ${recibidos.length}; hoy ${activos.length} siguen en seguimiento (${mdd(montoActivos, "$0")} estimados; ${sinMonto(activos)} sin monto), ${porSit("aterrizada").length} ya aterrizaron, ${porSit("dormido").length} dormidos y ${porSit("descartado").length} descartados.`,
+      concentracion >= 50 && top4.length >= 4 ? `• ${top4.length} proyectos concentran el ${concentracion}% del monto estimado (${top4.map((i) => i.nombre).join(", ")}); ${mdd(suma(avanzados), "$0")} están en acompañamiento o por decidir.` : "",
+      `• Registro de los intereses en el PDE: ${lista(pdeIntereses, true)}.`,
+      hitos.length ? `• Logros del acompañamiento: ${plural(hitos.length, "logro", "logros")} (${hitosPorTipo.map(([h, n]) => `${HITO_NOMBRE[h]}: ${n}`).join("; ")}).` : "",
+    ].filter(Boolean);
+    navigator.clipboard.writeText(lineas.join("\n")).then(() => {
+      setCopiado(true);
+      setTimeout(() => setCopiado(false), 2500);
+    });
+  }
 
   return (
     <div className="space-y-5">
+      {/* Encabezado y controles (solo 3) */}
       <div className="flex flex-wrap items-end gap-3">
         <div>
           <h1 className="text-2xl font-bold">Tablero</h1>
-          <p className="text-ink-2 text-sm">Intereses de inversión e inversiones aterrizadas.</p>
-          {preInteres + preAterr > 0 && (
-            <Link href="/pde" className="inline-block mt-1 mr-2 chip hover:underline" title="Pre-aprobados que esperan salir publicados en el PDE">
-              PDE: {preInteres ? plural(preInteres, "interés pre-aprobado", "intereses pre-aprobados") : ""}{preInteres && preAterr ? " y " : ""}{preAterr ? plural(preAterr, "aterrizada pre-aprobada", "aterrizadas pre-aprobadas") : ""} en espera de publicación
-            </Link>
-          )}
-          {porRevisar > 0 && (
-            <Link href="/revisar" className="inline-block mt-1 chip !bg-warn-soft !text-warn hover:underline">
-              ⚠ {plural(porRevisar, "posible error", "posibles errores")} de registro por revisar
-            </Link>
-          )}
+          <p className="text-ink-2 text-sm">
+            {textoPeriodo}{rme ? ` · ${rme}` : ""}{sector ? ` · ${sector}` : ""} · clic en cualquier cifra para ver la lista
+          </p>
         </div>
         <div className="flex flex-wrap gap-2 ml-auto items-center">
-          <select className="select !w-auto" value={conMonto} onChange={(e) => setConMonto(e.target.value as FiltroMonto)} aria-label="Monto">
-            <option value="">Con y sin monto</option>
-            <option value="con">Solo con monto identificado</option>
-            <option value="sin">Solo sin monto identificado</option>
+          <SelectorPeriodo valor={periodo} on={setPeriodo} anios={anios} hoy={hoy} />
+          <select className="select !w-auto max-w-48" value={rme} onChange={(e) => setRme(e.target.value)} aria-label="Representación">
+            <option value="">Todas las RMEs</option>
+            {rmes.map((s) => <option key={s}>{s}</option>)}
           </select>
           <select className="select !w-auto max-w-48" value={sector} onChange={(e) => setSector(e.target.value)} aria-label="Sector">
             <option value="">Todos los sectores</option>
             {sectores.map((s) => <option key={s}>{s}</option>)}
           </select>
-          <select className="select !w-auto max-w-48" value={rme} onChange={(e) => setRme(e.target.value)} aria-label="Representación">
-            <option value="">Todas las RMEs</option>
-            {rmes.map((s) => <option key={s}>{s}</option>)}
-          </select>
-          <div className="inline-flex rounded-lg border border-line overflow-hidden" role="group" aria-label="Medida">
-            {(["monto", "conteo"] as const).map((m) => (
-              <button key={m} onClick={() => setMedida(m)} className={`px-3 py-1.5 text-[13px] font-semibold ${medida === m ? "bg-accent text-accent-text" : "bg-surface text-ink-2"}`}>
-                {m === "conteo" ? "Número" : "Monto"}
-              </button>
-            ))}
-          </div>
+          <button className="btn" onClick={copiarResumen} title="Copia un párrafo con las cifras del periodo, listo para un informe">
+            {copiado ? "✓ Copiado" : "Copiar resumen"}
+          </button>
         </div>
       </div>
 
-      <div className="card p-3 space-y-2">
-        <FiltrosPortafolio f={f} on={setF} />
-        <p className="text-[12.5px] text-ink-3">
-          <b className="text-ink">{describirFiltros(f)}</b> · {plural(universoActual.length, "registro", "registros")} · <b className="text-ink">{mdd(suma(universoActual), "$0")}</b>
-          {sinMonto(universoActual) > 0 && (
-            <>
-              {" "}· <a className="text-warn underline" href={`/intereses?${paramsDeFiltros(f)}&monto=sin`}>{sinMonto(universoActual)} sin monto identificado</a> (no se suman)
-            </>
-          )}
-          {" "}· <Link className="text-accent hover:underline" href={`/intereses?${q}`}>ver la lista</Link>
-        </p>
-      </div>
-
-      {/* Respuestas rápidas: cada tarjeta es un filtro */}
-      <div className="grid grid-cols-2 lg:grid-cols-5 gap-3">
-        <Kpi
-          titulo="Portafolio total"
-          valor={mdd(suma(base), "$0")}
-          nota={<>{plural(base.length, "registro", "registros")} de cualquier situación{sinMonto(base) ? <> · <b className="text-warn">{sinMonto(base)} sin monto</b></> : null}</>}
-          onClick={() => elegir({})}
-          activo={esActivo({})}
-        />
-        <Kpi
-          titulo="En seguimiento (sin aterrizar)"
-          valor={mdd(suma(seguimiento), "$0")}
-          nota={<>{plural(seguimiento.length, "interés activo", "intereses activos")} · <b className="text-warn">{sinMonto(seguimiento)} sin monto</b> (no suman)</>}
-          onClick={() => elegir({ situacion: "seguimiento" })}
-          activo={esActivo({ situacion: "seguimiento" })}
-        />
-        <Kpi
-          titulo="Inversión aterrizada"
-          valor={mdd(suma(aterrizadas), "$0")}
-          nota={<>{plural(aterrizadas.length, "inversión", "inversiones")} · {conversion}% de lo reportado como interés ya aterrizó</>}
-          onClick={() => elegir({ situacion: "aterrizada" })}
-          activo={esActivo({ situacion: "aterrizada" })}
-        />
-        <Kpi
-          titulo="Aterrizada registrada en el PDE"
-          valor={mdd(suma(aterrRegistradas), "$0")}
-          nota={<>{plural(aterrRegistradas.length, "inversión", "inversiones")} con carta y registro{aterrPreaprobadas.length ? <> · <b className="text-accent">+{aterrPreaprobadas.length} pre-aprobadas ({mdd(suma(aterrPreaprobadas), "$0")})</b> en espera</> : null}</>}
-          onClick={() => elegir({ situacion: "aterrizada", reconocimiento: "registrado_pde" })}
-          activo={esActivo({ situacion: "aterrizada", reconocimiento: "registrado_pde" })}
-        />
-        <Kpi
-          titulo="Aterrizada sin registro en el PDE"
-          valor={mdd(suma(aterrSinRegistro), "$0")}
-          nota={<><b className="text-good">{conCartaPendiente.length} con carta</b>, falta registrarlas · {aterrSinRegistro.length - conCartaPendiente.length - rechazadas.length} sin carta{rechazadas.length ? <> · <b className="text-bad">{rechazadas.length} rechazadas</b></> : null}</>}
-          onClick={() => elegir({ situacion: "aterrizada", reconocimiento: "sin_registro" })}
-          activo={esActivo({ situacion: "aterrizada", reconocimiento: "sin_registro" })}
-        />
-      </div>
-
-      <section className="card p-4">
-        <h2 className="font-bold">Inversión aterrizada: origen y reconocimiento</h2>
-        <p className="text-[12px] text-ink-3 mb-3">Número de inversiones y monto · clic en una celda para filtrar el tablero · el reconocimiento en el PDE requiere carta de la empresa o de la SEDECO</p>
-        <div className="overflow-x-auto">
-          <table className="w-full text-[13px] min-w-[560px]">
-            <thead>
-              <tr className="text-left text-[12px] text-ink-2">
-                <th className="py-1.5 pr-2 font-semibold"></th>
-                {RECONOCIMIENTOS.map((r) => <th key={r.id} className="py-1.5 px-2 font-semibold" title={r.ayuda}>{r.nombre}</th>)}
-                <th className="py-1.5 px-2 font-semibold">Total</th>
-              </tr>
-            </thead>
-            <tbody>
-              {[...ORIGENES.map((o) => ({ id: o.id as string | null, nombre: o.nombre, ayuda: o.ayuda })), { id: null, nombre: "Total", ayuda: "" }].map((o) => (
-                <tr key={o.id ?? "total"} className={clsx("border-t border-line", !o.id && "font-semibold")}>
-                  <th className="py-2 pr-2 text-left font-semibold" title={o.ayuda}>{o.nombre}</th>
-                  {[...RECONOCIMIENTOS.map((r) => r.id as Reconocimiento | null), null].map((rec) => {
-                    const c = celda(o.id, rec);
-                    const g: Partial<Filtros> = { origen: (o.id ?? "") as Filtros["origen"], situacion: "aterrizada", reconocimiento: (rec ?? "") as Filtros["reconocimiento"] };
-                    const on = f.origen === (g.origen ?? "") && f.situacion === "aterrizada" && f.reconocimiento === (g.reconocimiento ?? "");
-                    return (
-                      <td key={rec ?? "t"} className="py-1 px-1">
-                        <button
-                          onClick={() => setF({ ...f, ...g } as Filtros)}
-                          className={clsx("w-full text-left rounded-md px-2 py-1.5 hover:bg-surface-2", on && "ring-2 ring-accent", rec === "carta" && c.n > 0 && "bg-good-soft")}
-                        >
-                          <span className="num font-bold">{mdd(c.monto, "$0")}</span>
-                          <span className="block text-[11.5px] text-ink-3">{plural(c.n, "inversión", "inversiones")}{c.sinMonto ? ` · ${c.sinMonto} sin monto` : ""}</span>
-                        </button>
-                      </td>
-                    );
-                  })}
-                </tr>
-              ))}
-            </tbody>
-          </table>
-        </div>
-      </section>
-
-      <div className="grid lg:grid-cols-2 gap-4">
-        <section className="card p-4">
-          <h2 className="font-bold">Investor journey</h2>
-          <p className="text-[12px] text-ink-3 mb-3">{medida === "conteo" ? "Número de registros" : "Monto (USD; para aterrizadas, el monto aterrizado)"} por etapa · pasa el cursor para ver la definición · clic para ver la lista</p>
-          <Barras datos={embudo} titulo="Investor journey" alto={26} />
-          <div className="grid grid-cols-2 gap-3 mt-4 text-[12.5px]">
-            <Link href="/semana" className="rounded-lg bg-info-soft text-info p-2.5 hover:underline">
-              <b className="num">{nosToca}</b> intereses esperan respuesta de la JDE (últimos {UMBRALES.responderMax} días)
-            </Link>
-            <Link href="/intereses?salud=frio" className="rounded-lg bg-warn-soft text-warn p-2.5 hover:underline">
-              <b className="num">{frios.length}</b> intereses fríos (+{UMBRALES.dormidoDias} días) · {mdd(suma(frios), "$0")} en riesgo
-            </Link>
-          </div>
-        </section>
-        {verAterrizadas ? (
-          <section className="card p-4">
-            <h2 className="font-bold">Inversiones aterrizadas más grandes</h2>
-            <p className="text-[12px] text-ink-3 mb-3">Por monto aterrizado</p>
-            <ul className="divide-y divide-line">
-              {ultimasAterrizadas.map((i) => (
-                <li key={i.id} className="py-2 flex items-center gap-2">
-                  <Link href={`/intereses/${i.id}`} className="font-semibold hover:underline truncate flex-1">{i.nombre}</Link>
-                  <span className="text-[12px] text-ink-3 truncate max-w-[28%]">{i.origen_registro === "aterrizaje" ? "No reportada como interés" : "Reportada como interés"}</span>
-                  <span className="num text-[12.5px] w-20 text-right font-semibold">{mdd(montoDe(i))}</span>
-                </li>
-              ))}
-            </ul>
-          </section>
-        ) : (
-          <section className="card p-4">
-            <h2 className="font-bold">Prioridades de seguimiento</h2>
-            <p className="text-[12px] text-ink-3 mb-3">
-              Puntaje con datos objetivos (monto, etapa y señales) · <Link href="/prioridad" className="text-accent hover:underline">¿cómo se calcula?</Link>
-            </p>
-            <ul className="divide-y divide-line">
-              {top.map((i) => (
-                <li key={i.id} className="py-2 flex items-center gap-2">
-                  <span className="num font-bold w-8 text-right text-accent">{puntaje(i, pesos).total}</span>
-                  <Link href={`/intereses/${i.id}`} className="font-semibold hover:underline truncate flex-1">{i.nombre}</Link>
-                  <EtapaChip etapa={i.etapa} />
-                  <span className="num text-[12.5px] w-20 text-right">{mdd(i.monto_usd, "Sin monto")}</span>
-                </li>
-              ))}
-            </ul>
-          </section>
-        )}
-        <section className="card p-4">
-          <h2 className="font-bold">Por sector</h2>
-          <p className="text-[12px] text-ink-3 mb-3">Los 10 principales · un registro multisectorial cuenta en cada sector</p>
-          <Barras datos={porSector} titulo="Por sector" />
-        </section>
-        <section className="card p-4">
-          <h2 className="font-bold">Por representación</h2>
-          <p className="text-[12px] text-ink-3 mb-3">Las 10 RMEs con más {medida === "conteo" ? "registros" : "monto"}</p>
-          <Barras datos={porRme} titulo="Por RME" />
-        </section>
-        <section className="card p-4">
-          <h2 className="font-bold">Por país de origen</h2>
-          <p className="text-[12px] text-ink-3 mb-3">Los 10 principales</p>
-          <Barras datos={porPais} titulo="Por país" />
-        </section>
-        <section className="card p-4">
-          <h2 className="font-bold">Registros nuevos por mes</h2>
-          <p className="text-[12px] text-ink-3 mb-3">Fecha del notice inicial (o del aterrizaje) · últimos 12 meses</p>
-          <Columnas datos={porMes} titulo="Registros nuevos por mes" />
-        </section>
-        <section className="card p-4 lg:col-span-2">
-          <div className="flex flex-wrap items-baseline gap-2">
-            <h2 className="font-bold">Logros del acompañamiento</h2>
-            <select className="bg-transparent underline cursor-pointer text-[12px] text-ink-3" value={periodo} onChange={(e) => setPeriodo(Number(e.target.value))} aria-label="Periodo">
-              <option value={30}>últimos 30 días</option>
-              <option value={90}>últimos 90 días</option>
-              <option value={365}>últimos 12 meses</option>
-            </select>
-          </div>
-          <p className="text-[12px] text-ink-3 mb-3">
-            {plural(logrosPeriodo.length, "logro", "logros")} en {plural(interesesConLogro, "interés", "intereses")}: contactos, reuniones, visitas, propuestas y decisiones derivadas de las gestiones de la JDE
+      {/* 1) ¿Qué logramos? */}
+      <section className="card p-4 space-y-4">
+        <div>
+          <h2 className="font-bold text-lg">¿Qué logramos?</h2>
+          <p className="text-[12px] text-ink-3">
+            Inversión aterrizada en el periodo (por fecha de aterrizaje)
+            {aterrSinFecha ? <> · <Link href="/revisar" className="text-warn underline">{plural(aterrSinFecha, "aterrizada sin fecha", "aterrizadas sin fecha")}</Link> no entran al periodo</> : null}
           </p>
-          <div className="grid md:grid-cols-2 gap-4">
-            <Barras datos={porHito} titulo="Logros por tipo" vacio="Sin logros registrados en el periodo." />
+        </div>
+        <div className="grid sm:grid-cols-3 gap-3">
+          <Cifra
+            titulo="Inversión aterrizada"
+            valor={mdd(suma(aterrizadas), "$0")}
+            nota={<>{plural(aterrizadas.length, "proyecto", "proyectos")}{empleos ? ` · ${empleos.toLocaleString("es-MX")} empleos` : ""}{sinMonto(aterrizadas) ? ` · ${sinMonto(aterrizadas)} sin monto` : ""}</>}
+            href={enlace({ situacion: "aterrizada" }, "aterrizaje")}
+          />
+          <Cifra
+            titulo="Con acompañamiento de la JDE"
+            valor={mdd(suma(conJDE), "$0")}
+            nota={<>{plural(conJDE.length, "proyecto", "proyectos")} reportados antes como interés</>}
+            href={enlace({ situacion: "aterrizada", origen: "interes" }, "aterrizaje")}
+          />
+          <Cifra
+            titulo="No reportada como interés"
+            valor={mdd(suma(sinReporte), "$0")}
+            nota={<>{plural(sinReporte.length, "proyecto", "proyectos")} que se conocieron ya concretados</>}
+            href={enlace({ situacion: "aterrizada", origen: "aterrizaje" }, "aterrizaje")}
+          />
+        </div>
+        <div className="grid lg:grid-cols-2 gap-5">
+          <div className="space-y-4">
+            <div>
+              <h3 className="font-semibold text-[13.5px]">Reconocimiento en el PDE de lo aterrizado</h3>
+              <p className="text-[12px] text-ink-3 mb-2">
+                Ancho según el monto · requiere carta de la empresa o de la SEDECO · <Link href="/pde" className="text-accent hover:underline">corte del PDE</Link>
+              </p>
+              <BarraEstados segmentos={pdeAterrizadas} por="monto" unidad={["inversión", "inversiones"]} titulo="Reconocimiento en el PDE de lo aterrizado" />
+            </div>
+            <div>
+              <h3 className="font-semibold text-[13.5px] mb-1">Las más grandes</h3>
+              <ul className="divide-y divide-line text-[13px]">
+                {mayores.map((i) => (
+                  <li key={i.id} className="py-1.5 flex items-center gap-2">
+                    <Link href={`/intereses/${i.id}`} className="font-semibold hover:underline truncate flex-1">{i.nombre}</Link>
+                    <span className="text-[12px] text-ink-3 truncate max-w-[40%]">{i.origen_registro === "interes" ? "Con acompañamiento" : "No reportada"} · {fechaCorta(i.fecha_aterrizaje)}</span>
+                    <span className="num w-20 text-right font-semibold">{mdd(montoDe(i))}</span>
+                  </li>
+                ))}
+                {!mayores.length && <li className="py-1.5 text-ink-3">Sin inversiones aterrizadas en el periodo.</li>}
+              </ul>
+            </div>
+          </div>
+          <div>
+            <h3 className="font-semibold text-[13.5px]">Logros del acompañamiento <span className="text-ink-3 font-normal">({hitos.length})</span></h3>
+            <p className="text-[12px] text-ink-3 mb-2">Contactos, reuniones, visitas, propuestas y decisiones derivadas de las gestiones de la JDE</p>
+            {hitosPorTipo.length > 0 && (
+              <div className="flex flex-wrap gap-1.5 mb-2">
+                {hitosPorTipo.map(([h, n]) => <span key={h} className="chip">★ {HITO_NOMBRE[h]} <b className="num ml-1">{n}</b></span>)}
+              </div>
+            )}
             <ul className="divide-y divide-line text-[12.5px]">
-              {logrosPeriodo.slice(0, 8).map((l) => (
+              {hitos.slice(0, 7).map((l) => (
                 <li key={`${l.noticeId}-${l.interestId}`} className="py-1.5 flex gap-2">
                   <span className="text-ink-3 w-20 shrink-0">{fechaCorta(l.fecha)}</span>
                   <span className="min-w-0">
                     <Link href={`/intereses/${l.interestId}`} className="font-semibold hover:underline">{nombrePorId.get(l.interestId) ?? "—"}</Link>
-                    <span className="text-good"> · ★ {HITO_NOMBRE[l.hito]}</span>
+                    <span className="text-good"> · {HITO_NOMBRE[l.hito]}</span>
                     {l.remitente && <span className="text-ink-3"> · {l.remitente}</span>}
                   </span>
                 </li>
               ))}
+              {!hitos.length && <li className="py-1.5 text-ink-3">Sin logros registrados en el periodo.</li>}
             </ul>
           </div>
-        </section>
-        {!verAterrizadas && (
-          <section className="card p-4 lg:col-span-2">
-            <h2 className="font-bold">Montos grandes que se enfrían</h2>
-            <p className="text-[12px] text-ink-3 mb-3">Intereses en seguimiento con más de {UMBRALES.tocarBaseDias} días sin novedades</p>
-            <ul className="divide-y divide-line">
-              {grandesFrios.map((i) => (
-                <li key={i.id} className="py-2 flex items-center gap-2">
-                  <Link href={`/intereses/${i.id}`} className="font-semibold hover:underline truncate flex-1">{i.nombre}</Link>
-                  <span className="text-[12px] text-ink-3 truncate max-w-[30%]">{i.rme_nombre}</span>
-                  <SaludChip i={i} />
-                  <span className="num text-[12.5px] w-20 text-right font-semibold">{mdd(i.monto_usd)}</span>
-                </li>
-              ))}
-              {!grandesFrios.length && <li className="py-2 text-ink-3">Nada por ahora.</li>}
-            </ul>
-          </section>
+        </div>
+      </section>
+
+      {/* 2) ¿Cómo va el portafolio? */}
+      <section className="card p-4 space-y-4">
+        <div>
+          <h2 className="font-bold text-lg">¿Cómo va el portafolio?</h2>
+          <p className="text-[12px] text-ink-3">Intereses reportados por las RMEs y recibidos en el periodo (por fecha del notice inicial), con su situación de hoy</p>
+        </div>
+        <div className="grid sm:grid-cols-3 gap-3">
+          <Cifra
+            titulo="Intereses recibidos"
+            valor={String(recibidos.length)}
+            nota={<>{porSit("aterrizada").length} ya aterrizaron ({recibidos.length ? Math.round((porSit("aterrizada").length / recibidos.length) * 100) : 0}%)</>}
+            href={enlace({ origen: "interes" }, "inicio")}
+          />
+          <Cifra
+            titulo="Monto estimado en seguimiento"
+            valor={mdd(montoActivos, "$0")}
+            nota={<>{plural(activos.length, "interés activo", "intereses activos")} · <b className="text-warn">{sinMonto(activos)} sin monto</b> (no suman)</>}
+            href={enlace({ origen: "interes", situacion: "seguimiento" }, "inicio")}
+          />
+          <Cifra
+            titulo="En etapas avanzadas"
+            valor={mdd(suma(avanzados), "$0")}
+            nota={<>{plural(avanzados.length, "interés", "intereses")} en acompañamiento o por decidir</>}
+            href={enlace({ origen: "interes", situacion: "seguimiento", etapa: "acompanamiento,decision" }, "inicio")}
+          />
+        </div>
+        {concentracion >= 50 && top4.length >= 4 && (
+          <p className="text-[12.5px] rounded-lg bg-warn-soft text-warn px-3 py-2">
+            <b>{top4.length} proyectos concentran el {concentracion}% del monto estimado:</b>{" "}
+            {top4.map((i, k) => (
+              <span key={i.id}>
+                <Link href={`/intereses/${i.id}`} className="underline">{i.nombre}</Link> ({mdd(montoDe(i))}){k < top4.length - 1 ? ", " : ""}
+              </span>
+            ))}
+            . El total depende mucho de estas estimaciones.
+          </p>
         )}
-      </div>
+        <div className="grid lg:grid-cols-2 gap-5">
+          <div className="space-y-4">
+            <div>
+              <h3 className="font-semibold text-[13.5px] mb-2">Situación hoy de los recibidos</h3>
+              <BarraEstados segmentos={situacion} unidad={["interés", "intereses"]} titulo="Situación hoy de los intereses recibidos" />
+            </div>
+            <div>
+              <h3 className="font-semibold text-[13.5px] mb-2">Etapa de los que siguen activos</h3>
+              <Barras datos={etapas} titulo="Etapa de los intereses activos" alto={22} />
+            </div>
+            <div>
+              <h3 className="font-semibold text-[13.5px]">Registro de los intereses en el PDE</h3>
+              <p className="text-[12px] text-ink-3 mb-2">Sin contar los descartados</p>
+              <BarraEstados segmentos={pdeIntereses} unidad={["interés", "intereses"]} titulo="Registro de los intereses en el PDE" />
+            </div>
+          </div>
+          <div className="space-y-4">
+            <div>
+              <h3 className="font-semibold text-[13.5px]">Intereses nuevos por mes</h3>
+              <p className="text-[12px] text-ink-3 mb-2">{periodo.length ? "Meses del periodo" : "Últimos 12 meses"}</p>
+              <Columnas datos={nuevosPorMes} titulo="Intereses nuevos por mes" />
+            </div>
+            <div>
+              <div className="flex items-baseline gap-2 mb-1">
+                <h3 className="font-semibold text-[13.5px]">¿De dónde vienen?</h3>
+                <div className="inline-flex rounded-lg border border-line overflow-hidden ml-auto" role="group" aria-label="Desglose">
+                  {(["rme", "sector", "pais"] as const).map((d) => (
+                    <button key={d} onClick={() => setDesglose(d)} className={clsx("px-2.5 py-1 text-[12px] font-semibold", desglose === d ? "bg-accent text-accent-text" : "bg-surface text-ink-2")}>
+                      {d === "rme" ? "RME" : d === "sector" ? "Sector" : "País"}
+                    </button>
+                  ))}
+                </div>
+              </div>
+              <p className="text-[12px] text-ink-3 mb-2">Intereses recibidos (barra) y, al lado, lo que aterrizó en el periodo · los 10 principales</p>
+              <Barras datos={origenes} titulo="¿De dónde vienen?" vacio="Sin datos en el periodo." />
+            </div>
+          </div>
+        </div>
+      </section>
+
+      {/* 3) ¿Qué nos toca? */}
+      <section className="card p-4">
+        <h2 className="font-bold text-lg">¿Qué nos toca?</h2>
+        <p className="text-[12px] text-ink-3 mb-3">
+          Hoy, sin importar el periodo · el detalle está en <Link href="/semana" className="text-accent hover:underline">Mi semana</Link>
+        </p>
+        <div className="grid grid-cols-2 lg:grid-cols-4 gap-3">
+          <Pendiente n={nosToca} tono="info" href="/semana" texto="esperan respuesta de la JDE" />
+          <Pendiente n={frios.length} tono="warn" href={enlace({ situacion: "seguimiento", salud: "frio" })} texto={<>sin novedades en más de {UMBRALES.dormidoDias} días{suma(frios) ? ` · ${mdd(suma(frios))}` : ""}</>} />
+          <Pendiente n={enEsperaPDE} tono="accent" href="/pde" texto="pre-aprobados en espera de publicarse en el PDE" />
+          <Pendiente n={porRevisar} tono="bad" href="/revisar" texto="posibles errores de registro por revisar" />
+        </div>
+      </section>
     </div>
   );
 }

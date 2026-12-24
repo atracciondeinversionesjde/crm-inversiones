@@ -12,14 +12,19 @@ const LINKS = [
   { href: "/notices", nombre: "Notices" },
   { href: "/pde", nombre: "PDE" },
   { href: "/revisar", nombre: "Revisar" },
-  { href: "/prioridad", nombre: "Prioridad" },
-  { href: "/admin", nombre: "Administración" },
+];
+// Menos frecuentes: en el menú del usuario
+const MENU = [
+  { href: "/prioridad", nombre: "Cómo se prioriza" },
+  { href: "/preguntar", nombre: "Historial de «Pregúntale al CRM»" },
+  { href: "/admin", nombre: "Administración", soloAdmin: true },
 ];
 
 export function Navegacion({ nombre, esAdmin, pendientesBandeja }: { nombre: string; esAdmin: boolean; pendientesBandeja: number }) {
   const ruta = usePathname();
   const router = useRouter();
   const [q, setQ] = useState("");
+  const [menu, setMenu] = useState(false);
   const activo = (href: string) => (href === "/" ? ruta === "/" : ruta.startsWith(href));
   return (
     <header className="bg-surface border-b border-line sticky top-0 z-30">
@@ -29,7 +34,7 @@ export function Navegacion({ nombre, esAdmin, pendientesBandeja }: { nombre: str
           <span className="font-bold text-[15px]">CRM de Inversiones</span>
         </Link>
         <nav className="flex gap-1 overflow-x-auto flex-1 -mb-px">
-          {LINKS.filter((l) => l.href !== "/admin" || esAdmin).map((l) => (
+          {LINKS.map((l) => (
             <Link
               key={l.href}
               href={l.href}
@@ -63,10 +68,26 @@ export function Navegacion({ nombre, esAdmin, pendientesBandeja }: { nombre: str
         </form>
         <div className="flex items-center gap-2 shrink-0">
           <Link href="/preguntar" className="md:hidden btn btn-sm" aria-label="Preguntar al CRM">?</Link>
-          <span className="text-xs text-ink-2 hidden xl:inline">{nombre}</span>
-          <form action="/auth/salir" method="post">
-            <button className="btn btn-sm">Salir</button>
-          </form>
+          <div className="relative" onMouseLeave={() => setMenu(false)}>
+            <button className="btn btn-sm" onClick={() => setMenu(!menu)} aria-haspopup="menu" aria-expanded={menu}>
+              <span className="hidden xl:inline">{nombre}</span>
+              <span className="xl:hidden">Menú</span> ▾
+            </button>
+            {menu && (
+              <div role="menu" className="absolute right-0 top-full pt-1 z-40">
+                <div className="card py-1 shadow-lg min-w-56 text-[13.5px]">
+                  {MENU.filter((m) => !m.soloAdmin || esAdmin).map((m) => (
+                    <Link key={m.href} href={m.href} role="menuitem" onClick={() => setMenu(false)} className={clsx("block px-3 py-2 hover:bg-surface-2", activo(m.href) && "font-semibold")}>
+                      {m.nombre}
+                    </Link>
+                  ))}
+                  <form action="/auth/salir" method="post" className="border-t border-line mt-1 pt-1">
+                    <button role="menuitem" className="w-full text-left px-3 py-2 hover:bg-surface-2">Salir</button>
+                  </form>
+                </div>
+              </div>
+            )}
+          </div>
         </div>
       </div>
     </header>
