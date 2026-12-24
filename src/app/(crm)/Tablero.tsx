@@ -10,7 +10,7 @@ import { fechaCorta, mdd, plural } from "@/lib/formato";
 import { describirPeriodo, enPeriodo, MESES_CORTO, paramDePeriodo, periodoDeParam, type Periodo } from "@/lib/periodo";
 import { turno, UMBRALES } from "@/lib/reglas";
 import { ETAPAS, HITO_NOMBRE, type Hito, type InterestSummary } from "@/lib/tipos";
-import { montoDe, reconocimientoDe, situacionDe, tieneMonto } from "@/lib/universo";
+import { conCarta, enFiltros, montoDe, PDE_INTERES, RECONOCIMIENTO_FILTRO, reconocimientoDe, situacionDe, tieneMonto, type FiltroPDEInteres, type FiltroReconocimiento } from "@/lib/universo";
 
 export type LogroTablero = { noticeId: string; fecha: string | null; hito: Hito; remitente: string | null; interestId: string };
 
@@ -53,20 +53,24 @@ export function Tablero({
   const [periodo, setPeriodoState] = useState<Periodo>(() => periodoDeParam(inicial.periodo));
   const [sector, setSectorState] = useState(inicial.sector ?? "");
   const [rme, setRmeState] = useState(inicial.rme ?? "");
+  const [pde, setPdeState] = useState<FiltroPDEInteres>((inicial.pde as FiltroPDEInteres) ?? "");
+  const [recon, setReconState] = useState<FiltroReconocimiento>((inicial.reconocimiento as FiltroReconocimiento) ?? "");
   const [desglose, setDesglose] = useState<"rme" | "sector" | "pais">("rme");
   const [copiado, setCopiado] = useState(false);
 
   // Los controles quedan en la dirección (se puede compartir el enlace con el mismo corte)
-  const sincronizar = (p: Periodo, s: string, r: string) => {
+  const sincronizar = (c: Partial<{ periodo: Periodo; sector: string; rme: string; pde: string; reconocimiento: string }>) => {
+    const v = { periodo, sector, rme, pde, reconocimiento: recon, ...c };
     const q = new URLSearchParams();
-    if (p.length) q.set("periodo", paramDePeriodo(p));
-    if (s) q.set("sector", s);
-    if (r) q.set("rme", r);
+    if (v.periodo.length) q.set("periodo", paramDePeriodo(v.periodo));
+    for (const k of ["sector", "rme", "pde", "reconocimiento"] as const) if (v[k]) q.set(k, v[k]);
     window.history.replaceState(null, "", q.size ? `/?${q}` : "/");
   };
-  const setPeriodo = (p: Periodo) => { setPeriodoState(p); sincronizar(p, sector, rme); };
-  const setSector = (s: string) => { setSectorState(s); sincronizar(periodo, s, rme); };
-  const setRme = (r: string) => { setRmeState(r); sincronizar(periodo, sector, r); };
+  const setPeriodo = (p: Periodo) => { setPeriodoState(p); sincronizar({ periodo: p }); };
+  const setSector = (x: string) => { setSectorState(x); sincronizar({ sector: x }); };
+  const setRme = (x: string) => { setRmeState(x); sincronizar({ rme: x }); };
+  const setPde = (x: FiltroPDEInteres) => { setPdeState(x); sincronizar({ pde: x }); };
+  const setRecon = (x: FiltroReconocimiento) => { setReconState(x); sincronizar({ reconocimiento: x }); };
 
   const sectores = useMemo(() => [...new Set(intereses.flatMap((i) => (i.sector ?? "").split(",").map((s) => s.trim())).filter(Boolean))].sort(), [intereses]);
   const rmes = useMemo(() => [...new Set(intereses.map((i) => i.rme_nombre).filter(Boolean) as string[])].sort(), [intereses]);
@@ -81,12 +85,18 @@ export function Tablero({
   const sinMonto = (xs: InterestSummary[]) => xs.filter((i) => !tieneMonto(i)).length;
   const textoPeriodo = describirPeriodo(periodo, hoy);
 
-  // Contexto: RME y sector (lo respetan los tres bloques)
-  const contexto = intereses.filter((i) => (!sector || (i.sector ?? "").includes(sector)) && (!rme || i.rme_nombre === rme));
+  // Contexto: RME, sector y PDE (lo respetan los tres bloques)
+  const contexto = intereses.filter(
+    (i) => (!sector || (i.sector ?? "").includes(sector)) && (!rme || i.rme_nombre === rme) && enFiltros(i, { pde, reconocimiento: recon }),
+  );
+  const nombrePDE = PDE_INTERES.find((o) => o.id === pde)?.nombre;
+  const nombreRecon = RECONOCIMIENTO_FILTRO.find((o) => o.id === recon)?.nombre.replace(/^· /, "Aterrizada ");
   const enlace = (extra: Record<string, string>, por?: "inicio" | "aterrizaje") => {
     const q = new URLSearchParams();
     if (sector) q.set("sector", sector);
     if (rme) q.set("rme", rme);
+    if (pde) q.set("pde", pde);
+    if (recon) q.set("reconocimiento", recon);
     if (por && periodo.length) { q.set("periodo", paramDePeriodo(periodo)); q.set("por", por); }
     for (const [k, v] of Object.entries(extra)) if (v) q.set(k, v);
     return `/intereses?${q}`;
@@ -97,14 +107,17 @@ export function Tablero({
   const aterrizadasTodas = contexto.filter((i) => i.etapa === "aterrizado");
   const aterrizadas = aterrizadasTodas.filter((i) => enPeriodo(i.fecha_aterrizaje, periodo));
   const aterrSinFecha = periodo.length ? aterrizadasTodas.filter((i) => !i.fecha_aterrizaje).length : 0;
-  const conJDE = aterrizadas.filter((i) => i.origen_registro === "interes");
-  const sinReporte = aterrizadas.filter((i) => i.origen_registro === "aterrizaje");
+  // Solo cuenta como logro de la RME en el PDE la aterrizada con carta de reconocimiento (de la empresa o de la SEDECO).
+  // Un interés que aterrizó sin carta (p. ej. Hyundai Mobis) se sigue mostrando, pero aparte.
+  const conCartaA = aterrizadas.filter(conCarta);
+  const interesSinCarta = aterrizadas.filter((i) => !conCarta(i) && i.origen_registro === "interes");
+  const sinReporte = aterrizadas.filter((i) => !conCarta(i) && i.origen_registro !== "interes");
+  const etiquetaAterrizada = (i: InterestSummary) => (conCarta(i) ? "Con carta" : i.origen_registro === "interes" ? "Fue interés, sin carta" : "No reportada, sin carta");
   const empleos = aterrizadas.reduce((s, i) => s + (i.empleos ?? 0), 0);
   const rec = (r: string) => aterrizadas.filter((i) => reconocimientoDe(i) === r);
   const pdeAterrizadas: Segmento[] = [
-    seg("registrado_pde", "Registrada en el PDE", rec("registrado_pde"), C.bueno, enlace({ situacion: "aterrizada", reconocimiento: "registrado_pde" }, "aterrizaje")),
+    seg("registrado_pde", "Registrada en el PDE (con carta)", rec("registrado_pde"), C.bueno, enlace({ situacion: "aterrizada", reconocimiento: "registrado_pde" }, "aterrizaje")),
     seg("preaprobado", "Pre-aprobada", rec("preaprobado"), C.info, enlace({ situacion: "aterrizada", reconocimiento: "preaprobado" }, "aterrizaje"), "Aprobada por el equipo; falta que salga publicada en el PDE"),
-    seg("carta", "Con carta, falta registrarla", rec("carta"), C.aviso, enlace({ situacion: "aterrizada", reconocimiento: "carta" }, "aterrizaje")),
     seg("sin_carta", "Sin carta", rec("sin_carta"), C.neutro, enlace({ situacion: "aterrizada", reconocimiento: "sin_carta" }, "aterrizaje")),
     seg("rechazado", "Rechazada", rec("rechazado"), C.malo, enlace({ situacion: "aterrizada", reconocimiento: "rechazado" }, "aterrizaje")),
   ];
@@ -119,7 +132,8 @@ export function Tablero({
   const porSit = (s: string) => recibidos.filter((i) => situacionDe(i) === s);
   const situacion: Segmento[] = [
     seg("seguimiento", "En seguimiento", porSit("seguimiento"), C.info, enlace({ origen: "interes", situacion: "seguimiento" }, "inicio")),
-    seg("aterrizada", "Ya aterrizaron", porSit("aterrizada"), C.bueno, enlace({ origen: "interes", situacion: "aterrizada" }, "inicio")),
+    seg("aterrizada_carta", "Aterrizaron con carta", porSit("aterrizada").filter(conCarta), C.bueno, enlace({ origen: "interes", situacion: "aterrizada", reconocimiento: "con_carta" }, "inicio")),
+    seg("aterrizada_sin", "Aterrizaron sin carta", porSit("aterrizada").filter((i) => !conCarta(i)), C.aviso, enlace({ origen: "interes", situacion: "aterrizada", reconocimiento: "sin_reconocimiento" }, "inicio"), "Aterrizaron, pero sin carta de reconocimiento no cuentan como inversión aterrizada en el PDE"),
     seg("dormido", "Dormidos", porSit("dormido"), C.neutro, enlace({ origen: "interes", situacion: "dormido" }, "inicio")),
     seg("descartado", "Descartados", porSit("descartado"), C.neutro2, enlace({ origen: "interes", situacion: "descartado" }, "inicio")),
   ];
@@ -189,13 +203,12 @@ export function Tablero({
 
   // ============ Resumen para informe
   function copiarResumen() {
-    const ctx = [rme && `RME: ${rme}`, sector && `sector: ${sector}`].filter(Boolean).join(", ");
+    const ctx = [rme && `RME: ${rme}`, sector && `sector: ${sector}`, nombrePDE, nombreRecon].filter(Boolean).join(", ");
     // Etiquetas del resumen en singular y plural (el PDE va siempre en mayúsculas)
     const ETIQUETA: Record<string, [string, string]> = {
-      registrado_pde: ["registrada en el PDE", "registradas en el PDE"],
+      registrado_pde: ["registrada en el PDE (con carta)", "registradas en el PDE (con carta)"],
       aprobado: ["registrado en el PDE", "registrados en el PDE"],
       preaprobado: ["pre-aprobada", "pre-aprobadas"],
-      carta: ["con carta, falta registrarla", "con carta, falta registrarlas"],
       sin_carta: ["sin carta", "sin carta"],
       no_registrado: ["no registrado", "no registrados"],
       rechazado: ["rechazada", "rechazadas"],
@@ -211,9 +224,9 @@ export function Tablero({
         .join(", ") || "sin registros";
     const lineas = [
       `Periodo: ${textoPeriodo}${ctx ? ` (${ctx})` : ""}.`,
-      `• Inversión aterrizada: ${plural(aterrizadas.length, "proyecto", "proyectos")} por ${mdd(suma(aterrizadas), "$0")} USD${empleos ? ` y ${empleos.toLocaleString("es-MX")} empleos` : ""}: ${conJDE.length} con acompañamiento de la JDE (${mdd(suma(conJDE), "$0")}) y ${sinReporte.length} no reportadas como interés (${mdd(suma(sinReporte), "$0")}).${aterrSinFecha ? ` Además hay ${aterrSinFecha} sin fecha de aterrizaje registrada.` : ""}`,
+      `• Inversión aterrizada: ${plural(aterrizadas.length, "proyecto", "proyectos")} por ${mdd(suma(aterrizadas), "$0")} USD${empleos ? ` y ${empleos.toLocaleString("es-MX")} empleos` : ""}: ${conCartaA.length} con carta de reconocimiento (${mdd(suma(conCartaA), "$0")}); sin carta: ${interesSinCarta.length} que fueron interés reportado por una RME (${mdd(suma(interesSinCarta), "$0")}) y ${sinReporte.length} no reportadas como interés (${mdd(suma(sinReporte), "$0")}).${aterrSinFecha ? ` Además hay ${aterrSinFecha} sin fecha de aterrizaje registrada.` : ""}`,
       `• Reconocimiento en el PDE de lo aterrizado: ${lista(pdeAterrizadas)}.`,
-      `• Intereses recibidos de las RMEs: ${recibidos.length}; hoy ${activos.length} siguen en seguimiento (${mdd(montoActivos, "$0")} estimados; ${sinMonto(activos)} sin monto), ${porSit("aterrizada").length} ya aterrizaron, ${porSit("dormido").length} dormidos y ${porSit("descartado").length} descartados.`,
+      `• Intereses recibidos de las RMEs: ${recibidos.length}; hoy ${activos.length} siguen en seguimiento (${mdd(montoActivos, "$0")} estimados; ${sinMonto(activos)} sin monto), ${porSit("aterrizada").length} ya aterrizaron (${porSit("aterrizada").filter(conCarta).length} con carta), ${porSit("dormido").length} dormidos y ${porSit("descartado").length} descartados.`,
       concentracion >= 50 && top4.length >= 4 ? `• ${top4.length} proyectos concentran el ${concentracion}% del monto estimado (${top4.map((i) => i.nombre).join(", ")}); ${mdd(suma(avanzados), "$0")} están en acompañamiento o por decidir.` : "",
       `• Registro de los intereses en el PDE: ${lista(pdeIntereses, true)}.`,
       hitos.length ? `• Logros del acompañamiento: ${plural(hitos.length, "logro", "logros")} (${hitosPorTipo.map(([h, n]) => `${HITO_NOMBRE[h]}: ${n}`).join("; ")}).` : "",
@@ -231,7 +244,7 @@ export function Tablero({
         <div>
           <h1 className="text-2xl font-bold">Tablero</h1>
           <p className="text-ink-2 text-sm">
-            {textoPeriodo}{rme ? ` · ${rme}` : ""}{sector ? ` · ${sector}` : ""} · clic en cualquier cifra para ver la lista
+            {textoPeriodo}{rme ? ` · ${rme}` : ""}{sector ? ` · ${sector}` : ""}{nombrePDE ? ` · ${nombrePDE}` : ""}{nombreRecon ? ` · ${nombreRecon}` : ""} · clic en cualquier cifra para ver la lista
           </p>
         </div>
         <div className="flex flex-wrap gap-2 ml-auto items-center">
@@ -243,6 +256,14 @@ export function Tablero({
           <select className="select !w-auto max-w-48" value={sector} onChange={(e) => setSector(e.target.value)} aria-label="Sector">
             <option value="">Todos los sectores</option>
             {sectores.map((s) => <option key={s}>{s}</option>)}
+          </select>
+          <select className={clsx("select !w-auto max-w-56", pde && "!border-accent")} value={pde} onChange={(e) => setPde(e.target.value as FiltroPDEInteres)} aria-label="PDE del interés">
+            <option value="">PDE del interés: todos</option>
+            {PDE_INTERES.map((o) => <option key={o.id} value={o.id}>{o.nombre}</option>)}
+          </select>
+          <select className={clsx("select !w-auto max-w-56", recon && "!border-accent")} value={recon} onChange={(e) => setRecon(e.target.value as FiltroReconocimiento)} aria-label="Carta de la aterrizada">
+            <option value="">Carta de la aterrizada: todas</option>
+            {RECONOCIMIENTO_FILTRO.map((o) => <option key={o.id} value={o.id}>{o.nombre}</option>)}
           </select>
           <button className="btn" onClick={copiarResumen} title="Copia un párrafo con las cifras del periodo, listo para un informe">
             {copiado ? "✓ Copiado" : "Copiar resumen"}
@@ -259,7 +280,7 @@ export function Tablero({
             {aterrSinFecha ? <> · <Link href="/revisar" className="text-warn underline">{plural(aterrSinFecha, "aterrizada sin fecha", "aterrizadas sin fecha")}</Link> no entran al periodo</> : null}
           </p>
         </div>
-        <div className="grid sm:grid-cols-3 gap-3">
+        <div className="grid sm:grid-cols-2 lg:grid-cols-4 gap-3">
           <Cifra
             titulo="Inversión aterrizada"
             valor={mdd(suma(aterrizadas), "$0")}
@@ -267,16 +288,22 @@ export function Tablero({
             href={enlace({ situacion: "aterrizada" }, "aterrizaje")}
           />
           <Cifra
-            titulo="Con acompañamiento de la JDE"
-            valor={mdd(suma(conJDE), "$0")}
-            nota={<>{plural(conJDE.length, "proyecto", "proyectos")} reportados antes como interés</>}
-            href={enlace({ situacion: "aterrizada", origen: "interes" }, "aterrizaje")}
+            titulo="Con carta de reconocimiento"
+            valor={mdd(suma(conCartaA), "$0")}
+            nota={<>{plural(conCartaA.length, "proyecto", "proyectos")} · cuentan como logro de la RME en el PDE</>}
+            href={enlace({ situacion: "aterrizada", reconocimiento: "con_carta" }, "aterrizaje")}
           />
           <Cifra
-            titulo="No reportada como interés"
+            titulo="Fue interés, aterrizó sin carta"
+            valor={mdd(suma(interesSinCarta), "$0")}
+            nota={<>{plural(interesSinCarta.length, "proyecto", "proyectos")} que reportó una RME{interesSinCarta.filter((i) => i.pipe_registro === "aprobado").length ? ` (${interesSinCarta.filter((i) => i.pipe_registro === "aprobado").length} registrados como interés en el PDE)` : ""}; sin carta no cuentan como aterrizada</>}
+            href={enlace({ situacion: "aterrizada", origen: "interes", reconocimiento: "sin_reconocimiento" }, "aterrizaje")}
+          />
+          <Cifra
+            titulo="No reportada y sin carta"
             valor={mdd(suma(sinReporte), "$0")}
             nota={<>{plural(sinReporte.length, "proyecto", "proyectos")} que se conocieron ya concretados</>}
-            href={enlace({ situacion: "aterrizada", origen: "aterrizaje" }, "aterrizaje")}
+            href={enlace({ situacion: "aterrizada", origen: "aterrizaje", reconocimiento: "sin_reconocimiento" }, "aterrizaje")}
           />
         </div>
         <div className="grid lg:grid-cols-2 gap-5">
@@ -294,7 +321,7 @@ export function Tablero({
                 {mayores.map((i) => (
                   <li key={i.id} className="py-1.5 flex items-center gap-2">
                     <Link href={`/intereses/${i.id}`} className="font-semibold hover:underline truncate flex-1">{i.nombre}</Link>
-                    <span className="text-[12px] text-ink-3 truncate max-w-[40%]">{i.origen_registro === "interes" ? "Con acompañamiento" : "No reportada"} · {fechaCorta(i.fecha_aterrizaje)}</span>
+                    <span className="text-[12px] text-ink-3 truncate max-w-[40%]">{etiquetaAterrizada(i)} · {fechaCorta(i.fecha_aterrizaje)}</span>
                     <span className="num w-20 text-right font-semibold">{mdd(montoDe(i))}</span>
                   </li>
                 ))}
@@ -337,7 +364,7 @@ export function Tablero({
           <Cifra
             titulo="Intereses recibidos"
             valor={String(recibidos.length)}
-            nota={<>{porSit("aterrizada").length} ya aterrizaron ({recibidos.length ? Math.round((porSit("aterrizada").length / recibidos.length) * 100) : 0}%)</>}
+            nota={<>{porSit("aterrizada").length} ya aterrizaron ({recibidos.length ? Math.round((porSit("aterrizada").length / recibidos.length) * 100) : 0}%) · {porSit("aterrizada").filter(conCarta).length} con carta</>}
             href={enlace({ origen: "interes" }, "inicio")}
           />
           <Cifra

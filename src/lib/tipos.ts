@@ -356,10 +356,10 @@ export function esEtiquetaGenerica(numero: string): boolean {
 /** Reconocimiento de una inversión aterrizada en el PDE (requiere carta de la empresa o de la SEDECO). */
 export type Reconocimiento = "registrado_pde" | "preaprobado" | "carta" | "sin_carta" | "rechazado";
 export const RECONOCIMIENTOS: { id: Reconocimiento; nombre: string; ayuda: string }[] = [
-  { id: "registrado_pde", nombre: "Registrada en el PDE", ayuda: "Ya quedó registrada en el PDE, con su carta de reconocimiento." },
+  { id: "registrado_pde", nombre: "Registrada en el PDE (con carta)", ayuda: "Tiene carta de reconocimiento de la empresa o de la SEDECO; con la carta queda registrada en el PDE." },
   { id: "preaprobado", nombre: "Pre-aprobada (en espera del PDE)", ayuda: "El equipo la aprobó y la envió para registro; falta que salga publicada en el PDE." },
-  { id: "carta", nombre: "Con carta, falta registrarla", ayuda: "Ya hay carta de reconocimiento de la empresa o de la SEDECO, pero todavía no se registra en el PDE." },
   { id: "sin_carta", nombre: "Sin carta", ayuda: "Todavía no hay carta de reconocimiento; sin ella no puede registrarse en el PDE." },
   { id: "rechazado", nombre: "Rechazada en el PDE", ayuda: "No se registró por un factor externo (fuera de periodo, ficha mal llenada, etc.)." },
 ];
-export const RECONOCIMIENTO_NOMBRE = Object.fromEntries(RECONOCIMIENTOS.map((r) => [r.id, r.nombre])) as Record<Reconocimiento, string>;
+// «carta» queda solo por compatibilidad con registros e historial anteriores: tener carta equivale a estar registrada en el PDE.
+export const RECONOCIMIENTO_NOMBRE = { ...Object.fromEntries(RECONOCIMIENTOS.map((r) => [r.id, r.nombre])), carta: "Registrada en el PDE (con carta)" } as Record<Reconocimiento, string>;

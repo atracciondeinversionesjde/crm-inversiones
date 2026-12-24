@@ -1,4 +1,4 @@
-import type { InterestSummary } from "./tipos";
+import type { InterestSummary, Reconocimiento } from "./tipos";
 
 /** Subconjuntos del portafolio, para ir del todo a cada parte. */
 export type Universo = "todo" | "seguimiento" | "intereses" | "aterrizadas" | "aterrizadas_interes" | "aterrizadas_directas";
@@ -55,7 +55,7 @@ export function enMonto(i: InterestSummary, f: FiltroMonto) {
 export type FiltroOrigen = "" | "interes" | "aterrizaje";
 export type FiltroSituacion = "" | "seguimiento" | "aterrizada" | "dormido" | "descartado";
 export type FiltroPDEInteres = "" | "aprobado" | "preaprobado" | "no_registrado" | "rechazado" | "no_aprobado";
-export type FiltroReconocimiento = "" | "registrado_pde" | "preaprobado" | "carta" | "sin_carta" | "rechazado" | "sin_registro";
+export type FiltroReconocimiento = "" | "registrado_pde" | "preaprobado" | "carta" | "sin_carta" | "rechazado" | "sin_registro" | "con_carta" | "sin_reconocimiento";
 export type Filtros = { origen: FiltroOrigen; situacion: FiltroSituacion; pde: FiltroPDEInteres; reconocimiento: FiltroReconocimiento };
 export const SIN_FILTROS: Filtros = { origen: "", situacion: "", pde: "", reconocimiento: "" };
 
@@ -76,13 +76,19 @@ export const PDE_INTERES: { id: Exclude<FiltroPDEInteres, "" | "no_aprobado">; n
   { id: "rechazado", nombre: "Interés rechazado en el PDE" },
 ];
 export const RECONOCIMIENTO_FILTRO: { id: Exclude<FiltroReconocimiento, "">; nombre: string }[] = [
-  { id: "registrado_pde", nombre: "Aterrizada registrada en el PDE" },
-  { id: "preaprobado", nombre: "Aterrizada pre-aprobada (en espera del PDE)" },
-  { id: "sin_registro", nombre: "Aterrizada sin registro en el PDE" },
-  { id: "carta", nombre: "· con carta, falta registrarla" },
+  { id: "con_carta", nombre: "Aterrizada con carta (registrada o pre-aprobada)" },
+  { id: "sin_reconocimiento", nombre: "Aterrizada sin carta o rechazada (no cuenta en el PDE)" },
+  { id: "registrado_pde", nombre: "· registrada en el PDE (con carta)" },
+  { id: "preaprobado", nombre: "· pre-aprobada (en espera del PDE)" },
   { id: "sin_carta", nombre: "· sin carta" },
   { id: "rechazado", nombre: "· rechazada en el PDE" },
 ];
+
+/** La aterrizada tiene carta de reconocimiento (con carta queda registrada en el PDE; o está pre-aprobada). Sin carta no cuenta como logro de la RME en el PDE. */
+export function conCarta(i: InterestSummary): boolean {
+  const r = reconocimientoDe(i);
+  return r === "preaprobado" || r === "registrado_pde";
+}
 
 export function situacionDe(i: InterestSummary): Exclude<FiltroSituacion, ""> {
   if (i.etapa === "aterrizado") return "aterrizada";
@@ -90,7 +96,11 @@ export function situacionDe(i: InterestSummary): Exclude<FiltroSituacion, ""> {
   if (i.estatus === "descartado") return "descartado";
   return "seguimiento";
 }
-export const reconocimientoDe = (i: InterestSummary) => i.reconocimiento ?? (i.cartas > 0 ? "carta" : "sin_carta");
+/** Estado de la aterrizada en el PDE. Tener carta equivale a estar registrada («carta» se lee como «registrado_pde»). */
+export const reconocimientoDe = (i: InterestSummary): Exclude<Reconocimiento, "carta"> => {
+  const r = i.reconocimiento ?? (i.cartas > 0 ? "registrado_pde" : "sin_carta");
+  return r === "carta" ? "registrado_pde" : r;
+};
 
 export function enFiltros(i: InterestSummary, f: Partial<Filtros>): boolean {
   if (f.origen && i.origen_registro !== f.origen) return false;
@@ -101,8 +111,12 @@ export function enFiltros(i: InterestSummary, f: Partial<Filtros>): boolean {
   if (f.reconocimiento) {
     if (i.etapa !== "aterrizado") return false;
     const r = reconocimientoDe(i);
-    // «sin registro»: todo lo que no está registrado ni pre-aprobado (con carta, sin carta o rechazada)
-    if (f.reconocimiento === "sin_registro" ? r === "registrado_pde" || r === "preaprobado" : r !== f.reconocimiento) return false;
+    const ok =
+      f.reconocimiento === "sin_registro" ? r !== "registrado_pde" && r !== "preaprobado" // sin carta o rechazada (enlaces anteriores)
+      : f.reconocimiento === "con_carta" ? conCarta(i)
+      : f.reconocimiento === "sin_reconocimiento" ? !conCarta(i)
+      : r === (f.reconocimiento === "carta" ? "registrado_pde" : f.reconocimiento);
+    if (!ok) return false;
   }
   return true;
 }

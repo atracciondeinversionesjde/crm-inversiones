@@ -4,6 +4,7 @@ import { useRouter } from "next/navigation";
 import { useState, useTransition } from "react";
 import { fechaCorta } from "@/lib/formato";
 import { MOTIVOS_RECHAZO_PDE, PDE_ESTADOS, PIPE_NOMBRE, RECONOCIMIENTO_NOMBRE, RECONOCIMIENTOS, type InterestSummary, type Reconocimiento } from "@/lib/tipos";
+import { reconocimientoDe } from "@/lib/universo";
 import { cambiarPDE } from "./acciones";
 
 export type MovimientoPDE = {
@@ -26,7 +27,7 @@ const tono = (e: string) =>
 export function EstadoPDE({ i, movimientos, puedeEditar }: { i: InterestSummary; movimientos: MovimientoPDE[]; puedeEditar: boolean }) {
   const [abierto, setAbierto] = useState(false);
   const aterrizada = i.etapa === "aterrizado";
-  const recon = i.reconocimiento ?? (i.cartas > 0 ? "carta" : "sin_carta");
+  const recon = reconocimientoDe(i);
   const dias = i.pde_desde ? Math.max(0, Math.round((new Date().getTime() - new Date(i.pde_desde).getTime()) / 86400000)) : null;
   const detalle = (e: string) =>
     e === "preaprobado" && dias !== null ? ` · hace ${dias} ${dias === 1 ? "día" : "días"}` : (e === "aprobado" || e === "registrado_pde") && i.pde_edicion ? ` · ${i.pde_edicion}` : "";
@@ -41,6 +42,11 @@ export function EstadoPDE({ i, movimientos, puedeEditar }: { i: InterestSummary;
           {RECONOCIMIENTO_NOMBRE[recon as Reconocimiento]}
           {detalle(recon)}
         </button>
+      )}
+      {aterrizada && i.origen_registro === "interes" && (recon === "sin_carta" || recon === "rechazado") && (
+        <span className="chip !bg-warn-soft !text-warn" title="La RME lo reportó como interés y la inversión se concretó, pero sin carta de reconocimiento de la empresa o de la SEDECO no se registra como inversión aterrizada en el PDE ni cuenta como logro en el tablero.">
+          Fue interés{i.pipe_registro === "aprobado" ? " registrado en el PDE" : ""}; aterrizó sin carta
+        </span>
       )}
       {abierto && (
         <div className="basis-full card p-3 mt-1 space-y-3 text-[13px]">

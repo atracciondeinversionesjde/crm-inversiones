@@ -6,8 +6,8 @@ import { EstatusChip, EtapaChip, OrigenChip, SaludChip, TurnoChip } from "@/comp
 import { fechaCorta, hoyISO, mdd } from "@/lib/formato";
 import { puntaje, salud, turno, type Pesos } from "@/lib/reglas";
 import { FiltrosPortafolio } from "@/components/FiltrosPortafolio";
-import { enFiltros, enMonto, filtrosDeParams, montoDe, SIN_FILTROS, type FiltroMonto, type Filtros } from "@/lib/universo";
-import { ETAPA_ORDEN, ETAPAS, type InterestSummary } from "@/lib/tipos";
+import { enFiltros, enMonto, filtrosDeParams, montoDe, reconocimientoDe, SIN_FILTROS, type FiltroMonto, type Filtros } from "@/lib/universo";
+import { ETAPA_ORDEN, ETAPAS, RECONOCIMIENTO_NOMBRE, type InterestSummary } from "@/lib/tipos";
 
 type Orden = "puntaje" | "monto" | "dias" | "nombre" | "etapa" | "fecha";
 
@@ -70,7 +70,7 @@ export function ListaIntereses({ intereses, inicial, pesos }: { intereses: Inter
     const cab = ["Referencia", "Inversionista", "Origen", "Fecha", "RME", "País", "Sector", "Etapa", "Estatus", "Puntaje", "Monto estimado USD", "Monto aterrizado USD", "PDE (interés)", "Reconocimiento (aterrizada)", "Días sin novedad", "Último notice", "Resumen ejecutivo"];
     const esc = (v: unknown) => `"${String(v ?? "").replace(/"/g, '""')}"`;
     const lineas = filas.map(({ i, p }) =>
-      [i.ref_inicial, i.nombre, i.origen_registro === "aterrizaje" ? "No reportada como interés" : "Reportada como interés", i.fecha_inicio, i.rme_nombre, i.pais, i.sector, ETAPAS.find((e) => e.id === i.etapa)?.nombre, i.estatus, p, i.monto_usd, i.monto_aterrizado_usd, i.pipe_registro, i.etapa === "aterrizado" ? (i.reconocimiento ?? "sin_carta") : "", i.dias_sin_novedad, i.ultimo_notice_numero, i.resumen_ejecutivo ?? i.descripcion_corta]
+      [i.ref_inicial, i.nombre, i.origen_registro === "aterrizaje" ? "No reportada como interés" : "Reportada como interés", i.fecha_inicio, i.rme_nombre, i.pais, i.sector, ETAPAS.find((e) => e.id === i.etapa)?.nombre, i.estatus, p, i.monto_usd, i.monto_aterrizado_usd, i.pipe_registro, i.etapa === "aterrizado" ? RECONOCIMIENTO_NOMBRE[reconocimientoDe(i)] : "", i.dias_sin_novedad, i.ultimo_notice_numero, i.resumen_ejecutivo ?? i.descripcion_corta]
         .map(esc)
         .join(","),
     );

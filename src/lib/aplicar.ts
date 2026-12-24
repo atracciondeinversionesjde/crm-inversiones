@@ -393,7 +393,7 @@ export async function marcarPDE(
   const aterrizada = i.etapa === "aterrizado";
   const via = aterrizada ? "aterrizada" : "interes";
   const actual = (aterrizada ? i.reconocimiento : i.pipe_registro) as string | null;
-  const registrado = actual === "aprobado" || actual === "registrado_pde";
+  const registrado = actual === "aprobado" || actual === "registrado_pde" || actual === "carta"; // con carta = registrada en el PDE
   if (actual === pde.estado || (pde.estado === "preaprobado" && registrado)) return null;
   const motivo = pde.motivo ?? (pde.estado === "preaprobado" ? "Aprobado por el equipo para el PDE (correo)" : null);
   const { error } = await sb.rpc("cambiar_pde", {
