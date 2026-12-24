@@ -13,7 +13,7 @@ export async function aplicarCaptura(a: Aplicacion): Promise<{ ok: true; interes
     const origen = resto.origen ?? (a.archivos.some((f) => f.tipo === "application/pdf") ? "pdf" : a.archivos.length ? "imagen" : "texto");
     const r = await aplicarAlCRM(
       supabase,
-      { ...resto, origen },
+      { ...resto, origen, inboxId },
       { memberId: miembro.id, sistema: false, modoDatos: "sobrescribir", soloAvanzar: false },
     );
     await supabase

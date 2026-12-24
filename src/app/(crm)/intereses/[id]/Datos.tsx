@@ -1,7 +1,7 @@
 "use client";
 import { useState, useTransition } from "react";
 import { mdd } from "@/lib/formato";
-import { PRIORIDAD_NOMBRE, type InterestSummary, type Miembro, RECONOCIMIENTOS } from "@/lib/tipos";
+import { PRIORIDAD_NOMBRE, type InterestSummary, type Miembro } from "@/lib/tipos";
 import { actualizarDatos } from "./acciones";
 
 export function Datos({
@@ -93,22 +93,6 @@ export function Datos({
             {Object.entries(PRIORIDAD_NOMBRE).map(([k, v]) => <option key={k} value={k}>{v}</option>)}
           </select>
         </div>
-        <div>
-          <label className="label">Registro en el PDE</label>
-          <select name="pipe_registro" className="select" defaultValue={i.pipe_registro}>
-            <option value="no_registrado">No registrado</option>
-            <option value="aprobado">Aprobado</option>
-            <option value="rechazado">Rechazado</option>
-          </select>
-        </div>
-        {i.etapa === "aterrizado" && (
-          <div>
-            <label className="label">Reconocimiento de la inversión aterrizada</label>
-            <select name="reconocimiento" className="select" defaultValue={i.reconocimiento ?? "sin_carta"}>
-              {RECONOCIMIENTOS.map((r) => <option key={r.id} value={r.id} title={r.ayuda}>{r.nombre}</option>)}
-            </select>
-          </div>
-        )}
         <div>
           <label className="label">Responsable</label>
           <select name="responsable_id" className="select" defaultValue={i.responsable_id ?? ""}>

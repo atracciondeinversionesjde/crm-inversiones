@@ -14,6 +14,7 @@ const TIPO_CORTO: Record<Revision["tipo"], string> = {
   aterrizada_sin_fecha: "Sin fecha",
   fecha_futura: "Fecha",
   posible_duplicado: "¿Duplicado?",
+  pde_en_espera: "PDE",
   ia: "IA",
 };
 

@@ -35,8 +35,6 @@ export async function actualizarDatos(id: string, form: FormData) {
     estados_destino: lista(form.get("estados_destino")),
     prioridad_manual: limpiar(form.get("prioridad_manual")),
     plan_mexico: form.get("plan_mexico") === "on",
-    pipe_registro: limpiar(form.get("pipe_registro")) ?? "no_registrado",
-    ...(form.has("reconocimiento") ? { reconocimiento: limpiar(form.get("reconocimiento")) ?? "sin_carta" } : {}),
     descripcion_corta: limpiar(form.get("descripcion_corta")),
     descripcion: limpiar(form.get("descripcion")),
     necesidades: limpiar(form.get("necesidades")),
@@ -306,4 +304,16 @@ export async function consolidarIntereses(destinoId: string, origenId: string, m
   revalidatePath(`/intereses/${destinoId}`);
   revalidatePath("/intereses");
   return { ok: true, resultado: data as Record<string, unknown> };
+}
+
+/** Cambia el estado en el PDE (del interés o de la inversión aterrizada); queda en el historial. */
+export async function cambiarPDE(id: string, via: "interes" | "aterrizada", estado: string, motivo: string | null, edicion: string | null) {
+  const { supabase } = await requiereEditor();
+  if (estado === "rechazado" && !motivo?.trim()) return { error: "Indica el motivo del rechazo." };
+  const { error } = await supabase.rpc("cambiar_pde", { p_interest: id, p_via: via, p_estado: estado, p_motivo: motivo?.trim() || null, p_edicion: edicion?.trim() || null });
+  if (error) return { error: error.message };
+  revalidatePath(`/intereses/${id}`);
+  revalidatePath("/");
+  revalidatePath("/pde");
+  return { ok: true };
 }

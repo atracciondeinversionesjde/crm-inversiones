@@ -15,6 +15,7 @@ export type TipoRevision =
   | "aterrizada_sin_fecha"
   | "fecha_futura"
   | "posible_duplicado"
+  | "pde_en_espera"
   | "ia";
 
 export type Revision = {
@@ -38,6 +39,7 @@ export const TIPO_REVISION: Record<TipoRevision, string> = {
   aterrizada_sin_fecha: "Inversión aterrizada sin fecha de aterrizaje",
   fecha_futura: "Fecha en el futuro",
   posible_duplicado: "Posible interés duplicado",
+  pde_en_espera: "Pre-aprobado hace tiempo y no ha salido en el PDE",
   ia: "Hallazgo de la auditoría con IA",
 };
 
@@ -69,11 +71,16 @@ function mencionaNombre(texto: string, palabra: string): boolean {
 }
 const mencionaCualquierCaso = (texto: string, palabra: string) => new RegExp(`(^|[^a-z0-9])${escRe(palabra.toLowerCase())}([^a-z0-9]|$)`).test(texto.toLowerCase());
 
-type InteresR = { id: string; nombre: string; etapa: string; monto_usd: number | null; monto_aterrizado_usd: number | null; fecha_aterrizaje: string | null };
+type InteresR = {
+  id: string; nombre: string; etapa: string; monto_usd: number | null; monto_aterrizado_usd: number | null; fecha_aterrizaje: string | null;
+  pipe_registro: string; reconocimiento: string | null; pde_desde: string | null;
+};
+/** Días tras los cuales un pre-aprobado que no ha salido publicado se señala (más de una edición del PDE). */
+const DIAS_PDE_EN_ESPERA = 120;
 type NoticeR = { id: string; numero: string; fecha: string | null; direccion: string; remitente: string | null; asunto: string | null; resumen: string | null; notice_interests: { interest_id: string }[] };
 
 export async function detectarRevisiones(sb: SupabaseClient, opts: { interestId?: string } = {}): Promise<Revision[]> {
-  const { data: ints } = await sb.from("interests").select("id, nombre, etapa, monto_usd, monto_aterrizado_usd, fecha_aterrizaje");
+  const { data: ints } = await sb.from("interests").select("id, nombre, etapa, monto_usd, monto_aterrizado_usd, fecha_aterrizaje, pipe_registro, reconocimiento, pde_desde");
   const intereses = (ints ?? []) as InteresR[];
   const porId = new Map(intereses.map((i) => [i.id, i]));
 
@@ -181,6 +188,24 @@ export async function detectarRevisiones(sb: SupabaseClient, opts: { interestId?
       add({ clave: `aterrizada_sin_monto|${i.id}`, tipo: "aterrizada_sin_monto", titulo: `«${i.nombre}» aterrizó, pero no tiene monto`, detalle: "Sin monto no suma en el tablero. Si no se conoce, márcalo como «Está bien».", interestId: i.id, noticeId: null, sugerencia: null });
     if (!i.fecha_aterrizaje)
       add({ clave: `aterrizada_sin_fecha|${i.id}`, tipo: "aterrizada_sin_fecha", titulo: `«${i.nombre}» aterrizó, pero no tiene fecha de aterrizaje`, detalle: "Registra la fecha en «Datos del interés» para que cuente en el periodo correcto.", interestId: i.id, noticeId: null, sugerencia: null });
+  }
+
+  // 5b) Pre-aprobados para el PDE que llevan más de una edición sin publicarse
+  const limitePDE = sumarDias(hoyISO(), -DIAS_PDE_EN_ESPERA);
+  for (const i of intereses) {
+    if (opts.interestId && i.id !== opts.interestId) continue;
+    const enEspera = i.pipe_registro === "preaprobado" || (i.etapa === "aterrizado" && i.reconocimiento === "preaprobado");
+    if (!enEspera || !i.pde_desde || i.pde_desde.slice(0, 10) > limitePDE) continue;
+    const dias = Math.round((Date.parse(hoyISO()) - Date.parse(i.pde_desde.slice(0, 10))) / 86400000);
+    add({
+      clave: `pde_en_espera|${i.id}|${i.pde_desde.slice(0, 10)}`,
+      tipo: "pde_en_espera",
+      titulo: `«${i.nombre}» se pre-aprobó para el PDE hace ${dias} días y no ha salido publicado`,
+      detalle: "Revisa con quien registra en el PDE si se envió. En el «Corte del PDE» puedes marcarlo como publicado o como rechazado (con motivo).",
+      interestId: i.id,
+      noticeId: null,
+      sugerencia: null,
+    });
   }
 
   // 6) Posibles intereses duplicados (mismas dos primeras palabras significativas)

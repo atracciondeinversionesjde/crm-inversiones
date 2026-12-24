@@ -7,7 +7,7 @@ import { Auditoria } from "./Auditoria";
 export default async function Revisar() {
   const { supabase, puedeEditar } = await sesion();
   const [revisiones, { data: ints }] = await Promise.all([detectarRevisiones(supabase), supabase.from("interests").select("id, nombre").order("nombre")]);
-  const orden: TipoRevision[] = ["otra_empresa", "ia", "notice_duplicado", "remitente_jde", "fecha_futura", "posible_duplicado", "aterrizada_sin_monto", "aterrizada_sin_fecha"];
+  const orden: TipoRevision[] = ["otra_empresa", "ia", "notice_duplicado", "remitente_jde", "fecha_futura", "posible_duplicado", "pde_en_espera", "aterrizada_sin_monto", "aterrizada_sin_fecha"];
   const grupos = orden.map((t) => ({ t, xs: revisiones.filter((r) => r.tipo === t) })).filter((g) => g.xs.length);
   return (
     <div className="space-y-5 max-w-5xl">

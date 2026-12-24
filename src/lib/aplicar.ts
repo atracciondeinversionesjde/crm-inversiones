@@ -53,6 +53,9 @@ export type Aplicacion = {
   anexosDe?: number | null; // índice en `notices` al que se ligan los archivos
   personas?: { nombre: string; organizacion: string | null; cargo: string | null; correo: string | null; telefono: string | null }[];
   origen: "texto" | "pdf" | "imagen" | "correo";
+  /** Estado en el PDE que se marca al aplicar (p. ej. el correo dice «aprobado para PDE») */
+  pde?: { estado: "preaprobado" | "rechazado"; motivo?: string | null } | null;
+  inboxId?: string | null;
 };
 
 export type Opciones = {
@@ -81,6 +84,7 @@ export type Resumen = {
   gestiones: number;
   hitos: number;
   gestionesConResultado: number;
+  pde?: string | null;
 };
 
 const vacio = (v: unknown) => v == null || v === "" || (Array.isArray(v) && v.length === 0);
@@ -349,6 +353,10 @@ export async function aplicarAlCRM(sb: SupabaseClient, a: Aplicacion, o: Opcione
     }
   }
 
+  // ---------------- 8) Estado en el PDE (pre-aprobación o rechazo indicados por el equipo)
+  let pde: string | null = null;
+  if (a.pde) pde = await marcarPDE(sb, interestId, a.pde, { memberId: o.memberId, sistema: o.sistema, inboxId: a.inboxId ?? null });
+
   const { data: fin } = await sb.from("interests").select("nombre").eq("id", interestId).single();
   return {
     interestId,
@@ -366,7 +374,39 @@ export async function aplicarAlCRM(sb: SupabaseClient, a: Aplicacion, o: Opcione
     gestiones,
     hitos,
     gestionesConResultado,
+    pde,
   };
+}
+
+/**
+ * Marca el estado en el PDE. Si el interés ya aterrizó, aplica a la inversión aterrizada; si no, al interés.
+ * Nunca baja algo ya registrado a pre-aprobado. Devuelve la descripción del cambio (o null si no cambió nada).
+ */
+export async function marcarPDE(
+  sb: SupabaseClient,
+  interestId: string,
+  pde: NonNullable<Aplicacion["pde"]>,
+  o: { memberId: string | null; sistema: boolean; inboxId: string | null },
+): Promise<string | null> {
+  const { data: i } = await sb.from("interests").select("etapa, pipe_registro, reconocimiento").eq("id", interestId).single();
+  if (!i) return null;
+  const aterrizada = i.etapa === "aterrizado";
+  const via = aterrizada ? "aterrizada" : "interes";
+  const actual = (aterrizada ? i.reconocimiento : i.pipe_registro) as string | null;
+  const registrado = actual === "aprobado" || actual === "registrado_pde";
+  if (actual === pde.estado || (pde.estado === "preaprobado" && registrado)) return null;
+  const motivo = pde.motivo ?? (pde.estado === "preaprobado" ? "Aprobado por el equipo para el PDE (correo)" : null);
+  const { error } = await sb.rpc("cambiar_pde", {
+    p_interest: interestId,
+    p_via: via,
+    p_estado: pde.estado,
+    p_motivo: motivo,
+    p_inbox: o.inboxId,
+    ...(o.sistema ? { p_member: o.memberId } : {}),
+  });
+  if (error) throw new ErrorAplicar(error.message);
+  const que = aterrizada ? "inversión aterrizada" : "interés";
+  return pde.estado === "preaprobado" ? `Pre-aprobado para el PDE (${que})` : `Rechazado en el PDE (${que})`;
 }
 
 const sinAcentos = (s: string) => s.normalize("NFD").replace(/[\u0300-\u036f]/g, "").toLowerCase().trim();

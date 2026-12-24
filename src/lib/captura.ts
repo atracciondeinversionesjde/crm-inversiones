@@ -1,4 +1,5 @@
 import "server-only";
+import { detectarPDE } from "./pde";
 import type { SupabaseClient } from "@supabase/supabase-js";
 import type Anthropic from "@anthropic-ai/sdk";
 import { hoyISO } from "./formato";
@@ -172,16 +173,8 @@ export type Decision =
   | { auto: true; destino: { modo: "existente"; interestId: string } | { modo: "nuevo"; ref_inicial: string }; razon: string }
   | { auto: false; razon: string };
 
-const PALABRAS_VACIAS = new Set(["de", "del", "la", "el", "los", "las", "and", "the", "co", "ltd", "inc", "sa", "cv", "llc", "llp", "group", "grupo", "company", "corporation", "corp", "limited", "international", "industries", "gmbh", "pvt", "private", "holdings", "holding", "technologies", "technology", "tech", "mexico", "latinoamericana", "latam", "solutions", "global", "energy", "systems"]);
-const palabrasNombre = (s: string) =>
-  s.normalize("NFD").replace(/[\u0300-\u036f]/g, "").toLowerCase().split(/[^a-z0-9]+/).filter((w) => w.length >= 3 && !PALABRAS_VACIAS.has(w));
-
-/** true si dos nombres de empresa comparten alguna palabra significativa (o uno contiene al otro). */
-export function mismaEmpresa(a: string, b: string): boolean {
-  const pa = palabrasNombre(a), pb = palabrasNombre(b);
-  if (!pa.length || !pb.length) return true; // sin información suficiente: no bloquea
-  return pa.some((w) => pb.some((v) => v === w || (w.length >= 5 && v.startsWith(w)) || (v.length >= 5 && w.startsWith(v))));
-}
+export { mismaEmpresa } from "./empresas";
+import { mismaEmpresa } from "./empresas";
 
 /** Prefijo de un número de notice de RME (MON-02379 → MON; CE-JAP0563 → CE-JAP). null si no es un número de RME. */
 export function prefijoNotice(numero: string): string | null {
@@ -220,6 +213,16 @@ export function decidir(ext: Extraccion, candidatos: Candidato[], destino?: Cont
   return { auto: false, razon: "No se identificó a qué interés pertenece ni un notice inicial de una RME." };
 }
 
+/** Correos de los miembros activos con permisos de edición (sus notas cuentan como instrucciones del equipo). */
+async function correosDelEquipo(sb: SupabaseClient): Promise<Set<string>> {
+  const { data } = await sb.from("allowed_emails").select("email, team_members(activo, rol)");
+  return new Set(
+    ((data ?? []) as unknown as { email: string; team_members: { activo: boolean; rol: string } | null }[])
+      .filter((x) => x.team_members?.activo && x.team_members.rol !== "lector")
+      .map((x) => x.email.toLowerCase()),
+  );
+}
+
 async function contextoDestino(sb: SupabaseClient, interestId: string | undefined): Promise<ContextoDestino | null> {
   if (!interestId) return null;
   const [{ data: i }, { data: ns }] = await Promise.all([
@@ -241,9 +244,19 @@ export async function procesarCorreoAutomatico(
 ) {
   const r = await procesarCaptura(sb, { texto: opts.texto, archivos: opts.archivos, origen: "correo", createdBy: opts.memberId, remitente: opts.remitente });
   const ext = r.extraccion;
-  const d = decidir(ext, r.candidatos, await contextoDestino(sb, r.candidatos[0]?.id));
+  // ¿El equipo indica en su nota que lo aprobó (o que se rechazó) en el PDE?
+  const senalPDE = detectarPDE(opts.texto, await correosDelEquipo(sb), opts.remitente);
+  let d = decidir(ext, r.candidatos, await contextoDestino(sb, r.candidatos[0]?.id));
+  if (d.auto && senalPDE && senalPDE.tipo !== "aprobado")
+    d = {
+      auto: false,
+      razon:
+        senalPDE.tipo === "duda"
+          ? `La nota menciona el PDE («${senalPDE.frase}»), pero no queda claro si lo aprueban. Confirma el estado en el PDE.`
+          : `La nota indica que se rechazó en el PDE («${senalPDE.frase}»). Confírmalo y anota el motivo.`,
+    };
   if (!d.auto) {
-    await sb.from("inbox_items").update({ automatico: true, resultado: { aplicado: false, razon: d.razon } }).eq("id", r.inboxId);
+    await sb.from("inbox_items").update({ automatico: true, resultado: { aplicado: false, razon: d.razon, pde: senalPDE } }).eq("id", r.inboxId);
     return { aplicado: false as const, razon: d.razon, inboxId: r.inboxId };
   }
   const { aplicarAlCRM } = await import("./aplicar");
@@ -264,6 +277,8 @@ export async function procesarCorreoAutomatico(
       anexosDe: ext.anexos_de_notice,
       personas: ext.personas,
       origen: "correo",
+      pde: senalPDE?.tipo === "aprobado" ? { estado: "preaprobado", motivo: `Aprobado para el PDE por ${senalPDE.autor} («${senalPDE.frase}»)` } : null,
+      inboxId: r.inboxId,
     },
     { memberId: opts.memberId, sistema: true, modoDatos: "solo_vacios", soloAvanzar: true },
   );
@@ -274,7 +289,7 @@ export async function procesarCorreoAutomatico(
       automatico: true,
       interest_id: resumen.interestId,
       processed_at: new Date().toISOString(),
-      resultado: { aplicado: true, razon: d.razon, ...resumen, tambien_menciona: ext.intereses_adicionales },
+      resultado: { aplicado: true, razon: d.razon, ...resumen, tambien_menciona: ext.intereses_adicionales, pde_senal: senalPDE },
     })
     .eq("id", r.inboxId);
   const { intentarResumen } = await import("./resumen");

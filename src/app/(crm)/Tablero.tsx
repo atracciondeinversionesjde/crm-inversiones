@@ -47,8 +47,13 @@ export function Tablero({ intereses, pesos, logros, porRevisar = 0 }: { interese
   const seguimiento = base.filter((i) => enFiltros(i, { situacion: "seguimiento" }));
   const aterrizadas = base.filter((i) => enFiltros(i, { situacion: "aterrizada" }));
   const aterrRegistradas = aterrizadas.filter((i) => reconocimientoDe(i) === "registrado_pde");
-  const aterrSinRegistro = aterrizadas.filter((i) => reconocimientoDe(i) !== "registrado_pde");
+  const aterrPreaprobadas = aterrizadas.filter((i) => reconocimientoDe(i) === "preaprobado");
+  const aterrSinRegistro = aterrizadas.filter((i) => enFiltros(i, { reconocimiento: "sin_registro" }));
   const conCartaPendiente = aterrSinRegistro.filter((i) => reconocimientoDe(i) === "carta");
+  const rechazadas = aterrSinRegistro.filter((i) => reconocimientoDe(i) === "rechazado");
+  // Pendientes de publicación en el PDE (intereses y aterrizadas), para el corte de cada edición
+  const preInteres = contexto.filter((i) => i.pipe_registro === "preaprobado" && i.etapa !== "aterrizado").length;
+  const preAterr = contexto.filter((i) => i.etapa === "aterrizado" && reconocimientoDe(i) === "preaprobado").length;
   // Conversión: de lo reportado como interés (en el contexto y PDE elegidos), cuánto aterrizó
   const reportados = contexto.filter((i) => enFiltros(i, { origen: "interes", pde: f.pde }));
   const conversion = reportados.length ? Math.round((reportados.filter((i) => i.etapa === "aterrizado").length / reportados.length) * 100) : 0;
@@ -144,6 +149,11 @@ export function Tablero({ intereses, pesos, logros, porRevisar = 0 }: { interese
         <div>
           <h1 className="text-2xl font-bold">Tablero</h1>
           <p className="text-ink-2 text-sm">Intereses de inversión e inversiones aterrizadas.</p>
+          {preInteres + preAterr > 0 && (
+            <Link href="/pde" className="inline-block mt-1 mr-2 chip hover:underline" title="Pre-aprobados que esperan salir publicados en el PDE">
+              PDE: {preInteres ? plural(preInteres, "interés pre-aprobado", "intereses pre-aprobados") : ""}{preInteres && preAterr ? " y " : ""}{preAterr ? plural(preAterr, "aterrizada pre-aprobada", "aterrizadas pre-aprobadas") : ""} en espera de publicación
+            </Link>
+          )}
           {porRevisar > 0 && (
             <Link href="/revisar" className="inline-block mt-1 chip !bg-warn-soft !text-warn hover:underline">
               ⚠ {plural(porRevisar, "posible error", "posibles errores")} de registro por revisar
@@ -213,14 +223,14 @@ export function Tablero({ intereses, pesos, logros, porRevisar = 0 }: { interese
         <Kpi
           titulo="Aterrizada registrada en el PDE"
           valor={mdd(suma(aterrRegistradas), "$0")}
-          nota={`${plural(aterrRegistradas.length, "inversión", "inversiones")} con carta de reconocimiento y registro`}
+          nota={<>{plural(aterrRegistradas.length, "inversión", "inversiones")} con carta y registro{aterrPreaprobadas.length ? <> · <b className="text-accent">+{aterrPreaprobadas.length} pre-aprobadas ({mdd(suma(aterrPreaprobadas), "$0")})</b> en espera</> : null}</>}
           onClick={() => elegir({ situacion: "aterrizada", reconocimiento: "registrado_pde" })}
           activo={esActivo({ situacion: "aterrizada", reconocimiento: "registrado_pde" })}
         />
         <Kpi
           titulo="Aterrizada sin registro en el PDE"
           valor={mdd(suma(aterrSinRegistro), "$0")}
-          nota={<><b className="text-good">{conCartaPendiente.length} con carta</b>, falta registrarlas · {aterrSinRegistro.length - conCartaPendiente.length} sin carta</>}
+          nota={<><b className="text-good">{conCartaPendiente.length} con carta</b>, falta registrarlas · {aterrSinRegistro.length - conCartaPendiente.length - rechazadas.length} sin carta{rechazadas.length ? <> · <b className="text-bad">{rechazadas.length} rechazadas</b></> : null}</>}
           onClick={() => elegir({ situacion: "aterrizada", reconocimiento: "sin_registro" })}
           activo={esActivo({ situacion: "aterrizada", reconocimiento: "sin_registro" })}
         />

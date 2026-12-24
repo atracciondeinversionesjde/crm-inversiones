@@ -94,11 +94,21 @@ export const GESTION_NOMBRE: Record<EstatusGestion, string> = {
 };
 
 /** Registro en el Plan de Diplomacia Económica (PDE, antes PIPE) */
-export const PIPE_NOMBRE: Record<string, string> = {
-  aprobado: "Aprobado",
-  rechazado: "Rechazado",
-  no_registrado: "No registrado",
-};
+export type EstadoPDE = "no_registrado" | "preaprobado" | "aprobado" | "rechazado";
+export const PDE_ESTADOS: { id: EstadoPDE; nombre: string; ayuda: string }[] = [
+  { id: "no_registrado", nombre: "No registrado", ayuda: "Todavía no se envía al PDE." },
+  { id: "preaprobado", nombre: "Pre-aprobado (en espera del PDE)", ayuda: "El equipo lo aprobó y lo envió para registro; falta que salga publicado en el PDE." },
+  { id: "aprobado", nombre: "Registrado en el PDE", ayuda: "Salió publicado en el PDE." },
+  { id: "rechazado", nombre: "Rechazado en el PDE", ayuda: "No se registró por un factor externo (fuera de periodo, ficha mal llenada, etc.)." },
+];
+export const PIPE_NOMBRE: Record<string, string> = Object.fromEntries(PDE_ESTADOS.map((e) => [e.id, e.nombre]));
+/** Motivos frecuentes de rechazo en el PDE (sugerencias; el motivo es texto libre). */
+export const MOTIVOS_RECHAZO_PDE = [
+  "Se registró fuera de periodo",
+  "Ficha de inversión mal llenada o incompleta",
+  "Falta la carta de reconocimiento",
+  "No cumple los criterios del PDE",
+];
 
 /** Tipos de notice ECO que el generador sabe redactar (derivados de los ECO reales). */
 export const TIPOS_ECO: { id: string; nombre: string; destino: "rme" | "actor" | "interno"; descripcion: string }[] = [
@@ -136,6 +146,9 @@ export type InterestSummary = {
   prioridad_manual: Prioridad | null;
   plan_mexico: boolean;
   pipe_registro: string;
+  pde_desde: string | null;
+  pde_motivo: string | null;
+  pde_edicion: string | null;
   reconocimiento: Reconocimiento | null;
   pipeable: string | null;
   descripcion_corta: string | null;
@@ -341,10 +354,12 @@ export function esEtiquetaGenerica(numero: string): boolean {
 }
 
 /** Reconocimiento de una inversión aterrizada en el PDE (requiere carta de la empresa o de la SEDECO). */
-export type Reconocimiento = "registrado_pde" | "carta" | "sin_carta";
+export type Reconocimiento = "registrado_pde" | "preaprobado" | "carta" | "sin_carta" | "rechazado";
 export const RECONOCIMIENTOS: { id: Reconocimiento; nombre: string; ayuda: string }[] = [
   { id: "registrado_pde", nombre: "Registrada en el PDE", ayuda: "Ya quedó registrada en el PDE, con su carta de reconocimiento." },
+  { id: "preaprobado", nombre: "Pre-aprobada (en espera del PDE)", ayuda: "El equipo la aprobó y la envió para registro; falta que salga publicada en el PDE." },
   { id: "carta", nombre: "Con carta, falta registrarla", ayuda: "Ya hay carta de reconocimiento de la empresa o de la SEDECO, pero todavía no se registra en el PDE." },
   { id: "sin_carta", nombre: "Sin carta", ayuda: "Todavía no hay carta de reconocimiento; sin ella no puede registrarse en el PDE." },
+  { id: "rechazado", nombre: "Rechazada en el PDE", ayuda: "No se registró por un factor externo (fuera de periodo, ficha mal llenada, etc.)." },
 ];
 export const RECONOCIMIENTO_NOMBRE = Object.fromEntries(RECONOCIMIENTOS.map((r) => [r.id, r.nombre])) as Record<Reconocimiento, string>;

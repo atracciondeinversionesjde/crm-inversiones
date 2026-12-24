@@ -4,8 +4,9 @@ import { useRouter } from "next/navigation";
 import { useRef, useState, useTransition } from "react";
 import { supabaseBrowser } from "@/lib/supabase/client";
 import { fechaCorta, mdd } from "@/lib/formato";
-import { CANAL_NOMBRE, ETAPA_NOMBRE, ETAPAS, HITOS, type Etapa, type Estatus } from "@/lib/tipos";
+import { CANAL_NOMBRE, ETAPA_NOMBRE, ETAPAS, HITOS, MOTIVOS_RECHAZO_PDE, type Etapa, type Estatus } from "@/lib/tipos";
 import { aplicarCaptura, descartarCaptura, reintentarCorreo, type NoticeAplicar } from "./acciones";
+import type { SenalPDE } from "@/lib/pde";
 
 type Candidato = { id: string; ref_inicial: string; nombre: string; razon: string; fuerza: number };
 type Existente = { numero: string; noticeId: string; intereses: string[] };
@@ -30,7 +31,7 @@ type Ext = {
   personas?: { nombre: string; organizacion: string | null; cargo: string | null; correo: string | null; telefono: string | null }[];
   anexos_de_notice?: number | null;
 };
-type Pendiente = { id: string; origen: string; texto: string | null; archivos: { path: string; nombre: string; tipo: string }[]; extraccion: (Ext & { candidatos: Candidato[]; existentes: Existente[] }) | null; created_at: string; remitente_correo: string | null; estatus?: string; error?: string | null; automatico?: boolean; resultado?: { razon?: string } | null };
+type Pendiente = { id: string; origen: string; texto: string | null; archivos: { path: string; nombre: string; tipo: string }[]; extraccion: (Ext & { candidatos: Candidato[]; existentes: Existente[] }) | null; created_at: string; remitente_correo: string | null; estatus?: string; error?: string | null; automatico?: boolean; resultado?: { razon?: string; pde?: SenalPDE | null } | null };
 type Reciente = {
   id: string;
   created_at: string;
@@ -38,7 +39,7 @@ type Reciente = {
   interest_id: string | null;
   resultado: {
     nombre?: string; creado?: boolean; noticesNuevos?: string[]; noticesYaExistian?: string[]; anexos?: number;
-    camposActualizados?: string[]; etapa?: { de: Etapa; a: Etapa } | null; etapaSugerida?: Etapa | null; reactivado?: boolean; personas?: number; tareas?: number; gestiones?: number; tambien_menciona?: string[];
+    camposActualizados?: string[]; pde?: string | null; etapa?: { de: Etapa; a: Etapa } | null; etapaSugerida?: Etapa | null; reactivado?: boolean; personas?: number; tareas?: number; gestiones?: number; tambien_menciona?: string[];
   } | null;
 };
 
@@ -51,7 +52,7 @@ export function Captura({ intereses, bandeja, recientes, interesInicial }: { int
   const [interesPista, setInteresPista] = useState(interesInicial ?? "");
   const [fase, setFase] = useState<"captura" | "procesando" | "revision">("captura");
   const [error, setError] = useState<string | null>(null);
-  const [res, setRes] = useState<{ inboxId: string; ext: Ext; candidatos: Candidato[]; existentes: Existente[]; archivos: Pendiente["archivos"] } | null>(null);
+  const [res, setRes] = useState<{ inboxId: string; ext: Ext; candidatos: Candidato[]; existentes: Existente[]; archivos: Pendiente["archivos"]; senalPDE?: SenalPDE | null } | null>(null);
   const inputRef = useRef<HTMLInputElement>(null);
   const [arrastrando, setArrastrando] = useState(false);
   const [reintentando, setReintentando] = useState<string | null>(null);
@@ -89,7 +90,7 @@ export function Captura({ intereses, bandeja, recientes, interesInicial }: { int
   const abrirPendiente = (p: Pendiente) => {
     if (!p.extraccion) return;
     const { candidatos, existentes, ...ext } = p.extraccion;
-    setRes({ inboxId: p.id, ext, candidatos, existentes, archivos: p.archivos });
+    setRes({ inboxId: p.id, ext, candidatos, existentes, archivos: p.archivos, senalPDE: p.resultado?.pde ?? null });
     setFase("revision");
   };
 
@@ -214,6 +215,7 @@ export function Captura({ intereses, bandeja, recientes, interesInicial }: { int
               x.camposActualizados?.length ? `datos: ${x.camposActualizados.join(", ")}` : null,
               x.tareas ? `${x.tareas} tarea(s)` : null,
               x.gestiones ? `${x.gestiones} gestión(es)` : null,
+              x.pde ?? null,
               !x.noticesNuevos?.length && !x.creado ? "sin novedades (ya estaba registrado)" : null,
             ].filter(Boolean);
             return (
@@ -239,9 +241,9 @@ export function Captura({ intereses, bandeja, recientes, interesInicial }: { int
 }
 
 function Revision({
-  inboxId, ext, candidatos, existentes, archivos, intereses, onCancelar, onListo,
+  inboxId, ext, candidatos, existentes, archivos, intereses, onCancelar, onListo, senalPDE,
 }: {
-  inboxId: string; ext: Ext; candidatos: Candidato[]; existentes: Existente[]; archivos: Pendiente["archivos"];
+  inboxId: string; ext: Ext; candidatos: Candidato[]; existentes: Existente[]; archivos: Pendiente["archivos"]; senalPDE?: SenalPDE | null;
   intereses: { id: string; ref_inicial: string; nombre: string }[]; onCancelar: () => void; onListo: (id: string) => void;
 }) {
   const mejor = candidatos[0];
@@ -262,6 +264,8 @@ function Revision({
   const [estatus, setEstatus] = useState<Estatus>(ext.estatus_sugerido ?? "activo");
   const [tareas, setTareas] = useState(ext.tareas_sugeridas.map((t) => ({ titulo: t.titulo, incluir: true })));
   const [gestiones, setGestiones] = useState(ext.gestiones.map((g) => ({ ...g, incluir: true })));
+  const [pdeEstado, setPdeEstado] = useState<"" | "preaprobado" | "rechazado">(senalPDE?.tipo === "aprobado" ? "preaprobado" : senalPDE?.tipo === "rechazado" ? "rechazado" : "");
+  const [pdeMotivo, setPdeMotivo] = useState("");
   const [error, setError] = useState<string | null>(null);
   const [pend, start] = useTransition();
 
@@ -270,6 +274,7 @@ function Revision({
 
   function guardar() {
     setError(null);
+    if (pdeEstado === "rechazado" && !pdeMotivo.trim()) return setError("Indica el motivo del rechazo en el PDE.");
     start(async () => {
       const r = await aplicarCaptura({
         inboxId,
@@ -283,6 +288,7 @@ function Revision({
         archivos,
         anexosDe: ext.anexos_de_notice ?? null,
         personas: ext.personas ?? [],
+        pde: pdeEstado ? { estado: pdeEstado, motivo: pdeEstado === "rechazado" ? pdeMotivo.trim() : senalPDE?.tipo === "aprobado" ? `Aprobado para el PDE por ${senalPDE.autor} («${senalPDE.frase}»)` : senalPDE ? `Confirmado en Capturar («${senalPDE.frase}»)` : "Confirmado en Capturar" } : null,
       });
       if ("error" in r) setError(r.error);
       else onListo(r.interestId);
@@ -413,6 +419,30 @@ function Revision({
               )}
             </div>
           ))}
+        </div>
+      </section>
+
+      <section className={clsx("card p-4 space-y-2", senalPDE && "!border-accent/60")}>
+        <h2 className="font-bold">Estado en el PDE</h2>
+        {senalPDE && (
+          <p className="text-[13px]">
+            {senalPDE.tipo === "aprobado" ? "La nota del correo indica que se aprobó para el PDE" : senalPDE.tipo === "rechazado" ? "La nota del correo indica que se rechazó en el PDE" : "La nota del correo menciona el PDE, pero no queda claro si se aprueba"}:{" "}
+            <i>«{senalPDE.frase}»</i> <span className="text-ink-3">({senalPDE.autor})</span>
+          </p>
+        )}
+        <div className="flex flex-wrap items-center gap-2 text-[13px]">
+          <select className="select !w-auto" value={pdeEstado} onChange={(e) => setPdeEstado(e.target.value as typeof pdeEstado)}>
+            <option value="">Sin cambio en el PDE</option>
+            <option value="preaprobado">Marcar como pre-aprobado para el PDE</option>
+            <option value="rechazado">Marcar como rechazado en el PDE</option>
+          </select>
+          {pdeEstado === "rechazado" && (
+            <>
+              <input className="input !w-80" list="motivos-pde-captura" placeholder="Motivo del rechazo (obligatorio)" value={pdeMotivo} onChange={(e) => setPdeMotivo(e.target.value)} />
+              <datalist id="motivos-pde-captura">{MOTIVOS_RECHAZO_PDE.map((m) => <option key={m} value={m} />)}</datalist>
+            </>
+          )}
+          <span className="text-ink-3 text-[12px]">Si el interés ya aterrizó, se aplica a la inversión aterrizada.</span>
         </div>
       </section>
 

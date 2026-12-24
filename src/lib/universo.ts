@@ -54,8 +54,8 @@ export function enMonto(i: InterestSummary, f: FiltroMonto) {
 // ======================================================================
 export type FiltroOrigen = "" | "interes" | "aterrizaje";
 export type FiltroSituacion = "" | "seguimiento" | "aterrizada" | "dormido" | "descartado";
-export type FiltroPDEInteres = "" | "aprobado" | "no_registrado" | "rechazado" | "no_aprobado";
-export type FiltroReconocimiento = "" | "registrado_pde" | "carta" | "sin_carta" | "sin_registro";
+export type FiltroPDEInteres = "" | "aprobado" | "preaprobado" | "no_registrado" | "rechazado" | "no_aprobado";
+export type FiltroReconocimiento = "" | "registrado_pde" | "preaprobado" | "carta" | "sin_carta" | "rechazado" | "sin_registro";
 export type Filtros = { origen: FiltroOrigen; situacion: FiltroSituacion; pde: FiltroPDEInteres; reconocimiento: FiltroReconocimiento };
 export const SIN_FILTROS: Filtros = { origen: "", situacion: "", pde: "", reconocimiento: "" };
 
@@ -71,14 +71,17 @@ export const SITUACIONES: { id: Exclude<FiltroSituacion, "">; nombre: string; ay
 ];
 export const PDE_INTERES: { id: Exclude<FiltroPDEInteres, "" | "no_aprobado">; nombre: string }[] = [
   { id: "aprobado", nombre: "Interés registrado en el PDE" },
+  { id: "preaprobado", nombre: "Interés pre-aprobado (en espera del PDE)" },
   { id: "no_registrado", nombre: "Interés no registrado en el PDE" },
-  { id: "rechazado", nombre: "Registro en el PDE rechazado" },
+  { id: "rechazado", nombre: "Interés rechazado en el PDE" },
 ];
 export const RECONOCIMIENTO_FILTRO: { id: Exclude<FiltroReconocimiento, "">; nombre: string }[] = [
   { id: "registrado_pde", nombre: "Aterrizada registrada en el PDE" },
+  { id: "preaprobado", nombre: "Aterrizada pre-aprobada (en espera del PDE)" },
   { id: "sin_registro", nombre: "Aterrizada sin registro en el PDE" },
   { id: "carta", nombre: "· con carta, falta registrarla" },
   { id: "sin_carta", nombre: "· sin carta" },
+  { id: "rechazado", nombre: "· rechazada en el PDE" },
 ];
 
 export function situacionDe(i: InterestSummary): Exclude<FiltroSituacion, ""> {
@@ -98,7 +101,8 @@ export function enFiltros(i: InterestSummary, f: Partial<Filtros>): boolean {
   if (f.reconocimiento) {
     if (i.etapa !== "aterrizado") return false;
     const r = reconocimientoDe(i);
-    if (f.reconocimiento === "sin_registro" ? r === "registrado_pde" : r !== f.reconocimiento) return false;
+    // «sin registro»: todo lo que no está registrado ni pre-aprobado (con carta, sin carta o rechazada)
+    if (f.reconocimiento === "sin_registro" ? r === "registrado_pde" || r === "preaprobado" : r !== f.reconocimiento) return false;
   }
   return true;
 }

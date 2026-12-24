@@ -5,7 +5,7 @@ import { cargarPesos } from "@/lib/datos";
 import { fechaCorta, mdd } from "@/lib/formato";
 import { puntaje, sugerenciaEtapa, TURNO_NOMBRE, turno } from "@/lib/reglas";
 import { sesion } from "@/lib/sesion";
-import { PIPE_NOMBRE, type Documento, type Gestion, type InterestSummary, type Miembro, type Consolidacion, type Notice, type NoticeEdicion, type Persona, type Tarea, RECONOCIMIENTO_NOMBRE } from "@/lib/tipos";
+import { type Documento, type Gestion, type InterestSummary, type Miembro, type Consolidacion, type Notice, type NoticeEdicion, type Persona, type Tarea } from "@/lib/tipos";
 import { Analisis } from "./Analisis";
 import { Borrador } from "./Borrador";
 import { Consolidar, type InteresBreve } from "./Consolidar";
@@ -15,6 +15,7 @@ import { Etapas } from "./Etapas";
 import { Gestiones, type ResultadoGestion } from "./Gestiones";
 import { LineaTiempo } from "./LineaTiempo";
 import { Logros } from "./Logros";
+import { EstadoPDE, type MovimientoPDE } from "./EstadoPDE";
 import { Revisiones } from "@/components/Revisiones";
 import { detectarRevisiones } from "@/lib/revision";
 import { Personas } from "./Personas";
@@ -49,10 +50,11 @@ export default async function Ficha({ params, searchParams }: PageProps<"/intere
       supabase.from("personas").select("*").eq("interest_id", id).order("created_at"),
       cargarPesos(supabase),
     ]);
-  const [{ data: otrosIntereses }, { data: consolidaciones }, revisiones] = await Promise.all([
+  const [{ data: otrosIntereses }, { data: consolidaciones }, revisiones, { data: movimientosPDE }] = await Promise.all([
     supabase.from("interest_summary").select("id, ref_inicial, nombre, rme_nombre, pais, etapa, estatus, total_notices, fecha_inicio").neq("id", id).order("nombre"),
     supabase.from("consolidaciones").select("*, team_members(iniciales, nombre)").eq("destino_id", id).order("hecho_at", { ascending: false }),
     detectarRevisiones(supabase, { interestId: id }),
+    supabase.from("pde_movimientos").select("id, via, de, a, motivo, edicion, inbox_item_id, created_at, team_members(iniciales)").eq("interest_id", id).order("created_at", { ascending: false }),
   ]);
 
   const notices = ((rel ?? []) as unknown as { notices: Notice }[])
@@ -146,12 +148,7 @@ export default async function Ficha({ params, searchParams }: PageProps<"/intere
               <SaludChip i={i} />
               <TurnoChip i={i} />
               {i.plan_mexico && <span className="chip">Plan México</span>}
-              <span className="chip" title="Plan de Diplomacia Económica">PDE: {PIPE_NOMBRE[i.pipe_registro] ?? i.pipe_registro}</span>
-              {i.etapa === "aterrizado" && (
-                <span className={`chip ${i.reconocimiento === "registrado_pde" ? "!bg-good-soft !text-good" : i.reconocimiento === "carta" ? "!bg-warn-soft !text-warn" : ""}`} title="Reconocimiento de la inversión aterrizada en el PDE (requiere carta de la empresa o de la SEDECO)">
-                  {RECONOCIMIENTO_NOMBRE[i.reconocimiento ?? "sin_carta"]}
-                </span>
-              )}
+              <EstadoPDE i={i} movimientos={(movimientosPDE ?? []) as unknown as MovimientoPDE[]} puedeEditar={puedeEditar} />
               {i.carpeta_url && <a className="chip hover:underline" href={i.carpeta_url} target="_blank" rel="noreferrer">📁 Carpeta en Drive</a>}
             </div>
           </div>
